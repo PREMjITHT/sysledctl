@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * sysled.h - Public API for SysLED, a generic Linux LED class library.
+ *
+ * Phase 1 scope: library foundation, LED discovery, and LED classification
+ * based on standard /sys/class/leds attributes.
+ */
+
+#ifndef SYSLED_H
+#define SYSLED_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Library status and error codes. */
+typedef enum {
+    SYSLED_OK              =  0,
+    SYSLED_ERR_INVALID_ARG = -1, /* NULL pointer or invalid argument */
+    SYSLED_ERR_NO_MEM      = -2, /* Memory allocation failure */
+    SYSLED_ERR_NOT_FOUND   = -3, /* Sysfs LED class directory not found */
+    SYSLED_ERR_PERMISSION  = -4, /* Insufficient permission to access sysfs */
+    SYSLED_ERR_IO          = -5, /* Filesystem or I/O error during discovery */
+} sysled_err_t;
+
+/* High-level LED classification derived from sysfs attributes. */
+typedef enum {
+    SYSLED_TYPE_UNKNOWN = 0, /* Missing core attributes or incomplete metadata */
+    SYSLED_TYPE_SINGLE,      /* Valid single-channel LED */
+    SYSLED_TYPE_RGB,         /* Valid 3-channel RGB LED (red, green, blue) */
+    SYSLED_TYPE_MULTICOLOR,  /* Valid multicolour LED (other layouts, incl. >3 ch) */
+} sysled_type_t;
+
+/* Capability bitmask flags for a discovered LED device. */
+typedef enum {
+    SYSLED_CAP_NONE           = 0u,
+    SYSLED_CAP_BRIGHTNESS     = (1u << 0), /* brightness attribute present */
+    SYSLED_CAP_MAX_BRIGHTNESS = (1u << 1), /* valid max_brightness present */
+    SYSLED_CAP_TRIGGER        = (1u << 2), /* trigger attribute present */
+    SYSLED_CAP_MULTICOLOR     = (1u << 3), /* validated multi_index + multi_intensity */
+    SYSLED_CAP_RGB            = (1u << 4), /* multicolour LED with red, green, blue */
+} sysled_cap_t;
+
+/* Metadata describing a single discovered Linux LED class device. */
+typedef struct {
+    char          *name;           /* Sysfs directory name (e.g. "status:green") */
+    char          *path;           /* Full sysfs path to the LED directory */
+    sysled_type_t  type;           /* Classification result */
+    uint32_t       capabilities;   /* Bitmask of sysled_cap_t values */
+    uint32_t       max_brightness; /* Parsed max_brightness (0 if unavailable) */
+    char         **channels;       /* Validated channel names from multi_index */
+    size_t         channel_count;  /* Number of entries in channels (0 if none) */
+} sysled_device_t;
+
+/* Dynamic list of discovered LED devices. */
+typedef struct {
+    sysled_device_t *items;
+    size_t           count;
+} sysled_list_t;
+
+/* Opaque SysLED library context. */
+typedef struct sysled_ctx sysled_ctx_t;
+
+/**
+ * sysled_init() - Initialise a SysLED library context.
+ *
+ * @ctx  Output pointer receiving the allocated context on success.
+ *
+ * Returns SYSLED_OK on success or a negative sysled_err_t code.
+ */
+int sysled_init(sysled_ctx_t **ctx);
+
+/**
+ * sysled_cleanup() - Release a SysLED library context.
+ *
+ * Safe to call with NULL.
+ */
+void sysled_cleanup(sysled_ctx_t *ctx);
+
+/**
+ * sysled_discover() - Discover and classify LED devices in the Linux LED class.
+ *
+ * @ctx   Initialised library context.
+ * @list  Output structure populated with dynamically allocated LED entries.
+ *        Caller must release resources with sysled_list_free().
+ *
+ * Returns SYSLED_OK on success (including when 0 LEDs exist) or a negative
+ * sysled_err_t code. On failure, @list is reset to empty (items=NULL, count=0).
+ */
+int sysled_discover(sysled_ctx_t *ctx, sysled_list_t *list);
+
+/**
+ * sysled_list_free() - Release all memory owned by a sysled_list_t.
+ *
+ * Safe to call with NULL or an already-freed/empty list.
+ */
+void sysled_list_free(sysled_list_t *list);
+
+/**
+ * sysled_strerror() - Return a static human-readable string for an error code.
+ */
+const char *sysled_strerror(int err);
+
+/**
+ * sysled_type_name() - Return a static human-readable name for a sysled_type_t.
+ */
+const char *sysled_type_name(sysled_type_t type);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SYSLED_H */
