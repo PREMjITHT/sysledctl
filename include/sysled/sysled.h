@@ -2,13 +2,14 @@
 /*
  * sysled.h - Public API for SysLED, a generic Linux LED class library.
  *
- * Phase 1 scope: library foundation, LED discovery, and LED classification
- * based on standard /sys/class/leds attributes.
+ * Supports library context lifecycle, dynamic LED discovery/classification
+ * under /sys/class/leds, and solo (single-channel) LED ON/OFF control.
  */
 
 #ifndef SYSLED_H
 #define SYSLED_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -21,9 +22,10 @@ typedef enum {
     SYSLED_OK              =  0,
     SYSLED_ERR_INVALID_ARG = -1, /* NULL pointer or invalid argument */
     SYSLED_ERR_NO_MEM      = -2, /* Memory allocation failure */
-    SYSLED_ERR_NOT_FOUND   = -3, /* Sysfs LED class directory not found */
+    SYSLED_ERR_NOT_FOUND   = -3, /* Sysfs LED root or device not found */
     SYSLED_ERR_PERMISSION  = -4, /* Insufficient permission to access sysfs */
-    SYSLED_ERR_IO          = -5, /* Filesystem or I/O error during discovery */
+    SYSLED_ERR_IO          = -5, /* Filesystem or I/O error */
+    SYSLED_ERR_UNSUPPORTED = -6, /* Operation not supported for this LED type */
 } sysled_err_t;
 
 /* High-level LED classification derived from sysfs attributes. */
@@ -64,6 +66,9 @@ typedef struct {
 /* Opaque SysLED library context. */
 typedef struct sysled_ctx sysled_ctx_t;
 
+/* Opaque handle for an opened LED device. */
+typedef struct sysled_handle sysled_t;
+
 /**
  * sysled_init() - Initialise a SysLED library context.
  *
@@ -98,6 +103,64 @@ int sysled_discover(sysled_ctx_t *ctx, sysled_list_t *list);
  * Safe to call with NULL or an already-freed/empty list.
  */
 void sysled_list_free(sysled_list_t *list);
+
+/**
+ * sysled_open() - Open and classify a single LED device by its sysfs name.
+ *
+ * @ctx   Initialised library context.
+ * @name  Sysfs LED directory name (e.g. "status:green").
+ * @led   Output pointer receiving the allocated handle on success.
+ *        Caller must release resources with sysled_close().
+ *
+ * Returns SYSLED_OK on success or a negative sysled_err_t code.
+ */
+int sysled_open(sysled_ctx_t *ctx, const char *name, sysled_t **led);
+
+/**
+ * sysled_close() - Release an opened LED handle without modifying LED state.
+ *
+ * Safe to call with NULL.
+ */
+void sysled_close(sysled_t *led);
+
+/**
+ * sysled_get_info() - Return read-only metadata for an opened LED handle.
+ *
+ * Returns NULL if @led is NULL. The returned pointer remains valid until
+ * sysled_close(@led) is called.
+ */
+const sysled_device_t *sysled_get_info(const sysled_t *led);
+
+/**
+ * sysled_on() - Turn a solo (single-channel) LED ON.
+ *
+ * Resets trigger to "none" when a trigger attribute is present, then sets
+ * brightness to max_brightness (or 1 if max_brightness is unavailable).
+ * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ */
+int sysled_on(sysled_t *led);
+
+/**
+ * sysled_off() - Turn a solo (single-channel) LED OFF.
+ *
+ * Resets trigger to "none" when a trigger attribute is present, then sets
+ * brightness to 0.
+ * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ */
+int sysled_off(sysled_t *led);
+
+/**
+ * sysled_set_state() - Turn a solo (single-channel) LED ON or OFF.
+ */
+int sysled_set_state(sysled_t *led, bool on);
+
+/**
+ * sysled_get_state() - Read whether a solo (single-channel) LED is currently ON.
+ *
+ * Reads the sysfs brightness attribute and sets @is_on to true if > 0, false if 0.
+ * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ */
+int sysled_get_state(const sysled_t *led, bool *is_on);
 
 /**
  * sysled_strerror() - Return a static human-readable string for an error code.

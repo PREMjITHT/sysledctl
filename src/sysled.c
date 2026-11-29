@@ -3,24 +3,83 @@
  * sysled.c - Core entry points and lifecycle management for SysLED.
  */
 
+#define _POSIX_C_SOURCE 200809L
+
+#include "control/control_internal.h"
 #include "discovery/discovery_internal.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 struct sysled_ctx {
     char *sysfs_root;
 };
 
-static char *dup_root(const char *root)
+struct sysled_handle {
+    sysled_device_t info;
+};
+
+static char *dup_str(const char *s)
 {
-    size_t len = strlen(root);
+    size_t len = strlen(s);
     char *copy = malloc(len + 1u);
 
     if (!copy)
         return NULL;
-    memcpy(copy, root, len + 1u);
+    memcpy(copy, s, len + 1u);
     return copy;
+}
+
+static int is_valid_led_name(const char *name)
+{
+    if (!name || name[0] == '\0')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 0;
+    if (strchr(name, '/') != NULL)
+        return 0;
+    return 1;
+}
+
+static char *join_root_and_name(const char *root, const char *name)
+{
+    size_t root_len = strlen(root);
+    size_t name_len = strlen(name);
+
+    while (root_len > 1u && root[root_len - 1u] == '/')
+        --root_len;
+
+    int need_sep = (root_len > 0 && root[root_len - 1u] != '/') ? 1 : 0;
+    size_t total = root_len + (size_t)need_sep + name_len + 1u;
+    char *path = malloc(total);
+
+    if (!path)
+        return NULL;
+
+    memcpy(path, root, root_len);
+    if (need_sep)
+        path[root_len] = '/';
+    memcpy(path + root_len + (size_t)need_sep, name, name_len);
+    path[total - 1u] = '\0';
+    return path;
+}
+
+static int map_stat_errno(int err)
+{
+    switch (err) {
+    case ENOENT:
+    case ENOTDIR:
+        return SYSLED_ERR_NOT_FOUND;
+    case EACCES:
+    case EPERM:
+        return SYSLED_ERR_PERMISSION;
+    case ENOMEM:
+        return SYSLED_ERR_NO_MEM;
+    default:
+        return SYSLED_ERR_IO;
+    }
 }
 
 int sysled_init(sysled_ctx_t **ctx)
@@ -36,7 +95,7 @@ int sysled_init(sysled_ctx_t **ctx)
     if (!instance)
         return SYSLED_ERR_NO_MEM;
 
-    instance->sysfs_root = dup_root(SYSLED_DEFAULT_ROOT);
+    instance->sysfs_root = dup_str(SYSLED_DEFAULT_ROOT);
     if (!instance->sysfs_root) {
         free(instance);
         return SYSLED_ERR_NO_MEM;
@@ -62,7 +121,7 @@ int sysled_ctx_set_root(sysled_ctx_t *ctx, const char *root)
     if (!ctx || !root || root[0] == '\0')
         return SYSLED_ERR_INVALID_ARG;
 
-    copy = dup_root(root);
+    copy = dup_str(root);
     if (!copy)
         return SYSLED_ERR_NO_MEM;
 
@@ -101,6 +160,97 @@ void sysled_list_free(sysled_list_t *list)
     list->count = 0;
 }
 
+int sysled_open(sysled_ctx_t *ctx, const char *name, sysled_t **led)
+{
+    struct stat st;
+    sysled_t *handle;
+    char *path;
+    int rc;
+
+    if (!ctx || !led || !is_valid_led_name(name))
+        return SYSLED_ERR_INVALID_ARG;
+
+    *led = NULL;
+
+    path = join_root_and_name(ctx->sysfs_root, name);
+    if (!path)
+        return SYSLED_ERR_NO_MEM;
+
+    if (stat(path, &st) != 0) {
+        int err = errno;
+        free(path);
+        return map_stat_errno(err);
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        free(path);
+        return SYSLED_ERR_NOT_FOUND;
+    }
+
+    handle = calloc(1u, sizeof(*handle));
+    if (!handle) {
+        free(path);
+        return SYSLED_ERR_NO_MEM;
+    }
+
+    handle->info.path = path;
+    handle->info.name = dup_str(name);
+    if (!handle->info.name) {
+        sysled_device_free(&handle->info);
+        free(handle);
+        return SYSLED_ERR_NO_MEM;
+    }
+
+    rc = sysled_classify_device(&handle->info);
+    if (rc != SYSLED_OK) {
+        sysled_device_free(&handle->info);
+        free(handle);
+        return rc;
+    }
+
+    *led = handle;
+    return SYSLED_OK;
+}
+
+void sysled_close(sysled_t *led)
+{
+    if (!led)
+        return;
+
+    sysled_device_free(&led->info);
+    free(led);
+}
+
+const sysled_device_t *sysled_get_info(const sysled_t *led)
+{
+    if (!led)
+        return NULL;
+    return &led->info;
+}
+
+int sysled_set_state(sysled_t *led, bool on)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_solo_set_state(&led->info, on);
+}
+
+int sysled_on(sysled_t *led)
+{
+    return sysled_set_state(led, true);
+}
+
+int sysled_off(sysled_t *led)
+{
+    return sysled_set_state(led, false);
+}
+
+int sysled_get_state(const sysled_t *led, bool *is_on)
+{
+    if (!led || !is_on)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_solo_get_state(&led->info, is_on);
+}
+
 const char *sysled_strerror(int err)
 {
     switch (err) {
@@ -116,6 +266,8 @@ const char *sysled_strerror(int err)
         return "Permission denied";
     case SYSLED_ERR_IO:
         return "I/O error";
+    case SYSLED_ERR_UNSUPPORTED:
+        return "Operation not supported for this LED type";
     default:
         return "Unknown error";
     }
