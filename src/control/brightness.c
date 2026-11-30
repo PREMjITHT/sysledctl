@@ -59,7 +59,7 @@ static char *join_attr_path(const char *dir, const char *attr)
     return path;
 }
 
-static int write_attr(const char *dir, const char *attr, const char *value)
+int sysled_ctrl_write_attr(const char *dir, const char *attr, const char *value)
 {
     char *path = join_attr_path(dir, attr);
     size_t len;
@@ -89,6 +89,46 @@ static int write_attr(const char *dir, const char *attr, const char *value)
     if ((size_t)ret != len)
         return SYSLED_ERR_IO;
 
+    return SYSLED_OK;
+}
+
+int sysled_ctrl_read_attr(const char *dir, const char *attr,
+                          char *buf, size_t buf_size)
+{
+    char *path;
+    size_t used = 0;
+    int fd;
+    int saved_errno;
+
+    if (!buf || buf_size < 2u)
+        return SYSLED_ERR_INVALID_ARG;
+
+    path = join_attr_path(dir, attr);
+    if (!path)
+        return SYSLED_ERR_NO_MEM;
+
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    saved_errno = errno;
+    free(path);
+    if (fd < 0)
+        return map_sysfs_errno(saved_errno);
+
+    while (used < buf_size - 1u) {
+        ssize_t n = read(fd, buf + used, (buf_size - 1u) - used);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            saved_errno = errno;
+            close(fd);
+            return map_sysfs_errno(saved_errno);
+        }
+        if (n == 0)
+            break;
+        used += (size_t)n;
+    }
+
+    close(fd);
+    buf[used] = '\0';
     return SYSLED_OK;
 }
 
@@ -126,37 +166,11 @@ static int parse_single_u32(const char *text, uint32_t *out)
 
 static int read_attr_u32(const char *dir, const char *attr, uint32_t *out)
 {
-    char *path = join_attr_path(dir, attr);
     char buf[64];
-    size_t used = 0;
-    int fd;
-    int saved_errno;
+    int rc = sysled_ctrl_read_attr(dir, attr, buf, sizeof(buf));
 
-    if (!path)
-        return SYSLED_ERR_NO_MEM;
-
-    fd = open(path, O_RDONLY | O_CLOEXEC);
-    saved_errno = errno;
-    free(path);
-    if (fd < 0)
-        return map_sysfs_errno(saved_errno);
-
-    while (used < sizeof(buf) - 1u) {
-        ssize_t n = read(fd, buf + used, (sizeof(buf) - 1u) - used);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            saved_errno = errno;
-            close(fd);
-            return map_sysfs_errno(saved_errno);
-        }
-        if (n == 0)
-            break;
-        used += (size_t)n;
-    }
-
-    close(fd);
-    buf[used] = '\0';
+    if (rc != SYSLED_OK)
+        return rc;
 
     if (!parse_single_u32(buf, out))
         return SYSLED_ERR_IO;
@@ -197,13 +211,13 @@ int sysled_brightness_set(const sysled_device_t *dev, uint32_t value)
 
     /* Reset any active kernel trigger so steady brightness is not overridden. */
     if (dev->capabilities & SYSLED_CAP_TRIGGER) {
-        rc = write_attr(dev->path, "trigger", "none");
+        rc = sysled_ctrl_write_attr(dev->path, "trigger", "none");
         if (rc != SYSLED_OK)
             return rc;
     }
 
     snprintf(val, sizeof(val), "%u", (unsigned)value);
-    return write_attr(dev->path, "brightness", val);
+    return sysled_ctrl_write_attr(dev->path, "brightness", val);
 }
 
 int sysled_brightness_get(const sysled_device_t *dev, uint32_t *value)

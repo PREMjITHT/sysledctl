@@ -210,15 +210,23 @@ static void test_unsupported_led_types(const char *root)
     assert(sysled_init(&ctx) == SYSLED_OK);
     assert(sysled_ctx_set_root(ctx, root) == SYSLED_OK);
 
-    const char *unsupported[] = { "rgb:main", "multi:rgbw", "empty:led" };
-    for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); ++i) {
-        assert(sysled_open(ctx, unsupported[i], &led) == SYSLED_OK);
+    const char *non_solo[] = { "rgb:main", "multi:rgbw" };
+    for (size_t i = 0; i < sizeof(non_solo) / sizeof(non_solo[0]); ++i) {
+        assert(sysled_open(ctx, non_solo[i], &led) == SYSLED_OK);
         assert(sysled_on(led) == SYSLED_ERR_UNSUPPORTED);
-        assert(sysled_off(led) == SYSLED_ERR_UNSUPPORTED);
         assert(sysled_set_state(led, true) == SYSLED_ERR_UNSUPPORTED);
         assert(sysled_get_state(led, &is_on) == SYSLED_ERR_UNSUPPORTED);
+        /* sysled_off() supports multicolour LEDs */
+        assert(sysled_off(led) == SYSLED_OK);
         sysled_close(led);
     }
+
+    assert(sysled_open(ctx, "empty:led", &led) == SYSLED_OK);
+    assert(sysled_on(led) == SYSLED_ERR_UNSUPPORTED);
+    assert(sysled_off(led) == SYSLED_ERR_UNSUPPORTED);
+    assert(sysled_set_state(led, true) == SYSLED_ERR_UNSUPPORTED);
+    assert(sysled_get_state(led, &is_on) == SYSLED_ERR_UNSUPPORTED);
+    sysled_close(led);
 
     sysled_cleanup(ctx);
 }

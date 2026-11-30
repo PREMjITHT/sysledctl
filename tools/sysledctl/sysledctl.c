@@ -21,10 +21,12 @@ static void print_usage(FILE *out, const char *prog)
             "  %s <led> status\n"
             "  %s <led> brightness [<value|pct%%>]\n"
             "  %s <led> -b [<value|pct%%>]\n"
+            "  %s <led> rgb [<r> <g> <b> [-b <value|pct%%>]]\n"
+            "  %s <led> channels [<v1> <v2> ...]\n"
             "\n"
             "Options:\n"
             "  -h, --help  Show this help message\n",
-            prog, prog, prog, prog, prog, prog);
+            prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
 static int parse_u32_slice(const char *s, size_t len, uint32_t *out)
@@ -47,27 +49,36 @@ static int parse_u32_slice(const char *s, size_t len, uint32_t *out)
     return 1;
 }
 
-static int apply_brightness_arg(sysled_t *led, const char *led_name, const char *arg)
+static int parse_brightness_spec(const char *arg, uint32_t *val, int *is_pct)
 {
     size_t len = strlen(arg);
-    uint32_t val = 0;
-    int rc;
 
     if (len > 0 && arg[len - 1u] == '%') {
-        if (!parse_u32_slice(arg, len - 1u, &val) || val > 100u) {
-            fprintf(stderr, "sysledctl: invalid brightness percentage '%s' (expected 0%%-100%%)\n",
-                    arg);
-            return EXIT_FAILURE;
-        }
-        rc = sysled_set_brightness_percent(led, (uint8_t)val);
-    } else {
-        if (!parse_u32_slice(arg, len, &val)) {
-            fprintf(stderr, "sysledctl: invalid brightness value '%s'\n", arg);
-            return EXIT_FAILURE;
-        }
-        rc = sysled_set_brightness(led, val);
+        if (!parse_u32_slice(arg, len - 1u, val) || *val > 100u)
+            return 0;
+        *is_pct = 1;
+        return 1;
     }
 
+    if (!parse_u32_slice(arg, len, val))
+        return 0;
+    *is_pct = 0;
+    return 1;
+}
+
+static int apply_brightness_arg(sysled_t *led, const char *led_name, const char *arg)
+{
+    uint32_t val = 0;
+    int is_pct = 0;
+    int rc;
+
+    if (!parse_brightness_spec(arg, &val, &is_pct)) {
+        fprintf(stderr, "sysledctl: invalid brightness '%s'\n", arg);
+        return EXIT_FAILURE;
+    }
+
+    rc = is_pct ? sysled_set_brightness_percent(led, (uint8_t)val)
+                : sysled_set_brightness(led, val);
     if (rc != SYSLED_OK) {
         fprintf(stderr, "sysledctl: failed to set brightness of '%s': %s\n",
                 led_name, sysled_strerror(rc));
@@ -100,6 +111,117 @@ static int print_brightness(const sysled_t *led, const char *led_name)
     }
 
     printf("%u/%u (%u%%)\n", (unsigned)raw, (unsigned)max_br, (unsigned)pct);
+    return EXIT_SUCCESS;
+}
+
+static int handle_rgb(sysled_t *led, const char *led_name,
+                      const char *prog, int argc, char **argv)
+{
+    int rc;
+
+    if (argc == 2) {
+        sysled_rgb_t rgb = { 0, 0, 0 };
+        rc = sysled_get_rgb(led, &rgb);
+        if (rc != SYSLED_OK) {
+            fprintf(stderr, "sysledctl: failed to read RGB of '%s': %s\n",
+                    led_name, sysled_strerror(rc));
+            return EXIT_FAILURE;
+        }
+        printf("r=%u g=%u b=%u\n", (unsigned)rgb.r, (unsigned)rgb.g, (unsigned)rgb.b);
+        return EXIT_SUCCESS;
+    }
+
+    if (argc != 5 && !(argc == 7 && strcmp(argv[5], "-b") == 0)) {
+        print_usage(stderr, prog);
+        return EXIT_FAILURE;
+    }
+
+    sysled_rgb_t rgb = { 0, 0, 0 };
+    if (!parse_u32_slice(argv[2], strlen(argv[2]), &rgb.r) ||
+        !parse_u32_slice(argv[3], strlen(argv[3]), &rgb.g) ||
+        !parse_u32_slice(argv[4], strlen(argv[4]), &rgb.b)) {
+        fprintf(stderr, "sysledctl: invalid RGB channel values\n");
+        return EXIT_FAILURE;
+    }
+
+    uint32_t br_val = 0;
+    int br_is_pct = 0;
+    if (argc == 7 && !parse_brightness_spec(argv[6], &br_val, &br_is_pct)) {
+        fprintf(stderr, "sysledctl: invalid brightness '%s'\n", argv[6]);
+        return EXIT_FAILURE;
+    }
+
+    rc = sysled_set_rgb(led, rgb);
+    if (rc != SYSLED_OK) {
+        fprintf(stderr, "sysledctl: failed to set RGB of '%s': %s\n",
+                led_name, sysled_strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    if (argc == 7)
+        return apply_brightness_arg(led, led_name, argv[6]);
+
+    return EXIT_SUCCESS;
+}
+
+static int handle_channels(sysled_t *led, const char *led_name, int argc, char **argv)
+{
+    const sysled_device_t *info = sysled_get_info(led);
+    int rc;
+
+    if (argc == 2) {
+        if (info->channel_count == 0u) {
+            fprintf(stderr, "sysledctl: failed to read channels of '%s': %s\n",
+                    led_name, sysled_strerror(SYSLED_ERR_UNSUPPORTED));
+            return EXIT_FAILURE;
+        }
+
+        uint32_t *vals = calloc(info->channel_count, sizeof(*vals));
+        if (!vals) {
+            fprintf(stderr, "sysledctl: out of memory\n");
+            return EXIT_FAILURE;
+        }
+
+        rc = sysled_get_channels(led, vals, info->channel_count);
+        if (rc != SYSLED_OK) {
+            fprintf(stderr, "sysledctl: failed to read channels of '%s': %s\n",
+                    led_name, sysled_strerror(rc));
+            free(vals);
+            return EXIT_FAILURE;
+        }
+
+        for (size_t i = 0; i < info->channel_count; ++i) {
+            printf("%s%s=%u", (i > 0u) ? " " : "",
+                   info->channels[i], (unsigned)vals[i]);
+        }
+        printf("\n");
+        free(vals);
+        return EXIT_SUCCESS;
+    }
+
+    size_t count = (size_t)(argc - 2);
+    uint32_t *vals = calloc(count, sizeof(*vals));
+    if (!vals) {
+        fprintf(stderr, "sysledctl: out of memory\n");
+        return EXIT_FAILURE;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        if (!parse_u32_slice(argv[2 + (int)i], strlen(argv[2 + (int)i]), &vals[i])) {
+            fprintf(stderr, "sysledctl: invalid channel value '%s'\n", argv[2 + (int)i]);
+            free(vals);
+            return EXIT_FAILURE;
+        }
+    }
+
+    rc = sysled_set_channels(led, vals, count);
+    free(vals);
+    if (rc != SYSLED_OK) {
+        fprintf(stderr, "sysledctl: failed to set channels of '%s': %s\n",
+                led_name, sysled_strerror(rc));
+        return EXIT_FAILURE;
+    }
+
     return EXIT_SUCCESS;
 }
 
@@ -187,6 +309,10 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
             print_usage(stderr, prog);
             exit_code = EXIT_FAILURE;
         }
+    } else if (strcmp(action, "rgb") == 0) {
+        exit_code = handle_rgb(led, led_name, prog, argc, argv);
+    } else if (strcmp(action, "channels") == 0) {
+        exit_code = handle_channels(led, led_name, argc, argv);
     } else if (strcmp(action, "status") == 0) {
         if (argc != 2) {
             print_usage(stderr, prog);
@@ -210,15 +336,23 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
                 sysled_get_state(led, &is_on) == SYSLED_OK) {
                 printf(" state=%s", is_on ? "on" : "off");
             } else if (info->channel_count > 0 && info->channels) {
+                uint32_t *vals = calloc(info->channel_count, sizeof(*vals));
                 printf(" channels=");
-                for (size_t c = 0; c < info->channel_count; ++c)
-                    printf("%s%s", (c > 0) ? "," : "", info->channels[c]);
+                if (vals && sysled_get_channels(led, vals, info->channel_count) == SYSLED_OK) {
+                    for (size_t c = 0; c < info->channel_count; ++c)
+                        printf("%s%s=%u", (c > 0) ? "," : "",
+                               info->channels[c], (unsigned)vals[c]);
+                } else {
+                    for (size_t c = 0; c < info->channel_count; ++c)
+                        printf("%s%s", (c > 0) ? "," : "", info->channels[c]);
+                }
+                free(vals);
             }
             printf("\n");
         }
     } else {
         fprintf(stderr,
-                "sysledctl: unknown action '%s' (expected: on, off, status, brightness, -b)\n",
+                "sysledctl: unknown action '%s' (expected: on, off, status, brightness, -b, rgb, channels)\n",
                 action);
         exit_code = EXIT_FAILURE;
     }

@@ -241,7 +241,11 @@ int sysled_on(sysled_t *led)
 
 int sysled_off(sysled_t *led)
 {
-    return sysled_set_state(led, false);
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    if (led->info.capabilities & SYSLED_CAP_MULTICOLOR)
+        return sysled_multicolor_off(&led->info);
+    return sysled_solo_set_state(&led->info, false);
 }
 
 int sysled_get_state(const sysled_t *led, bool *is_on)
@@ -277,6 +281,34 @@ int sysled_get_brightness_percent(const sysled_t *led, uint8_t *percent)
     if (!led || !percent)
         return SYSLED_ERR_INVALID_ARG;
     return sysled_brightness_get_percent(&led->info, percent);
+}
+
+int sysled_set_channels(sysled_t *led, const uint32_t *values, size_t count)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_multicolor_set_channels(&led->info, values, count);
+}
+
+int sysled_get_channels(const sysled_t *led, uint32_t *values, size_t count)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_multicolor_get_channels(&led->info, values, count);
+}
+
+int sysled_set_rgb(sysled_t *led, sysled_rgb_t rgb)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_multicolor_set_rgb(&led->info, rgb);
+}
+
+int sysled_get_rgb(const sysled_t *led, sysled_rgb_t *rgb)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_multicolor_get_rgb(&led->info, rgb);
 }
 
 const char *sysled_strerror(int err)

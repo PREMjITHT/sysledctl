@@ -18,13 +18,15 @@ CLI_BIN    := $(BIN_DIR)/sysledctl
 TEST_DISCOVERY  := $(TEST_DIR)/test_discovery
 TEST_SOLO       := $(TEST_DIR)/test_solo
 TEST_BRIGHTNESS := $(TEST_DIR)/test_brightness
-TEST_BINS       := $(TEST_DISCOVERY) $(TEST_SOLO) $(TEST_BRIGHTNESS)
+TEST_MULTICOLOR := $(TEST_DIR)/test_multicolor
+TEST_BINS       := $(TEST_DISCOVERY) $(TEST_SOLO) $(TEST_BRIGHTNESS) $(TEST_MULTICOLOR)
 
 LIB_SRCS := src/sysled.c \
             src/discovery/discover.c \
             src/discovery/classify.c \
             src/control/brightness.c \
-            src/control/solo.c
+            src/control/solo.c \
+            src/control/multicolor.c
 LIB_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/lib/%.o,$(LIB_SRCS))
 
 CLI_SRCS := tools/sysledctl/sysledctl.c
@@ -71,6 +73,7 @@ test: $(TEST_BINS)
 	./$(TEST_DISCOVERY)
 	./$(TEST_SOLO)
 	./$(TEST_BRIGHTNESS)
+	./$(TEST_MULTICOLOR)
 
 clean:
 	rm -rf $(BUILD_DIR)

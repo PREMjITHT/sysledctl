@@ -47,6 +47,13 @@ typedef enum {
     SYSLED_CAP_RGB            = (1u << 4), /* multicolour LED with red, green, blue */
 } sysled_cap_t;
 
+/* RGB channel intensities (0 .. max_brightness per channel). */
+typedef struct {
+    uint32_t r;
+    uint32_t g;
+    uint32_t b;
+} sysled_rgb_t;
+
 /* Metadata describing a single discovered Linux LED class device. */
 typedef struct {
     char          *name;           /* Sysfs directory name (e.g. "status:green") */
@@ -142,11 +149,11 @@ const sysled_device_t *sysled_get_info(const sysled_t *led);
 int sysled_on(sysled_t *led);
 
 /**
- * sysled_off() - Turn a solo (single-channel) LED OFF.
+ * sysled_off() - Turn an LED OFF (supports solo and multicolour LEDs).
  *
- * Resets trigger to "none" when a trigger attribute is present, then sets
- * brightness to 0.
- * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ * Resets trigger to "none" when a trigger attribute is present, zeroes
+ * multi_intensity for multicolour LEDs, and sets brightness to 0.
+ * Returns SYSLED_ERR_UNSUPPORTED for incomplete/unknown LED devices.
  */
 int sysled_off(sysled_t *led);
 
@@ -189,6 +196,41 @@ int sysled_set_brightness_percent(sysled_t *led, uint8_t percent);
  * sysled_get_brightness_percent() - Read current LED brightness as 0..100%.
  */
 int sysled_get_brightness_percent(const sysled_t *led, uint8_t *percent);
+
+/**
+ * sysled_set_channels() - Set raw channel intensities for a multicolour LED.
+ *
+ * @led     Opened LED handle with SYSLED_CAP_MULTICOLOR.
+ * @values  Array of channel intensities in multi_index order (0..max_brightness).
+ * @count   Number of elements in @values (must equal info->channel_count).
+ *
+ * Resets trigger to "none" when present, writes multi_intensity, and updates
+ * master brightness (max_brightness if any channel > 0, else 0).
+ */
+int sysled_set_channels(sysled_t *led, const uint32_t *values, size_t count);
+
+/**
+ * sysled_get_channels() - Read current channel intensities for a multicolour LED.
+ *
+ * @led     Opened LED handle with SYSLED_CAP_MULTICOLOR.
+ * @values  Output buffer receiving intensities in multi_index order.
+ * @count   Number of elements in @values (must equal info->channel_count).
+ */
+int sysled_get_channels(const sysled_t *led, uint32_t *values, size_t count);
+
+/**
+ * sysled_set_rgb() - Set RGB channel intensities on an RGB-capable LED.
+ *
+ * Maps r, g, b using the channel positions discovered from multi_index (works
+ * regardless of channel order). On >3-channel RGB-capable LEDs (e.g. RGBW),
+ * non-RGB channels are set to 0.
+ */
+int sysled_set_rgb(sysled_t *led, sysled_rgb_t rgb);
+
+/**
+ * sysled_get_rgb() - Read RGB channel intensities from an RGB-capable LED.
+ */
+int sysled_get_rgb(const sysled_t *led, sysled_rgb_t *rgb);
 
 /**
  * sysled_strerror() - Return a static human-readable string for an error code.
