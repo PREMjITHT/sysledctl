@@ -15,13 +15,15 @@ LIB_STATIC := $(LIB_DIR)/libsysled.a
 LIB_SHARED := $(LIB_DIR)/libsysled.so
 CLI_BIN    := $(BIN_DIR)/sysledctl
 
-TEST_DISCOVERY := $(TEST_DIR)/test_discovery
-TEST_SOLO      := $(TEST_DIR)/test_solo
-TEST_BINS      := $(TEST_DISCOVERY) $(TEST_SOLO)
+TEST_DISCOVERY  := $(TEST_DIR)/test_discovery
+TEST_SOLO       := $(TEST_DIR)/test_solo
+TEST_BRIGHTNESS := $(TEST_DIR)/test_brightness
+TEST_BINS       := $(TEST_DISCOVERY) $(TEST_SOLO) $(TEST_BRIGHTNESS)
 
 LIB_SRCS := src/sysled.c \
             src/discovery/discover.c \
             src/discovery/classify.c \
+            src/control/brightness.c \
             src/control/solo.c
 LIB_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/lib/%.o,$(LIB_SRCS))
 
@@ -68,6 +70,7 @@ $(TEST_DIR)/%: tests/%.c $(LIB_STATIC)
 test: $(TEST_BINS)
 	./$(TEST_DISCOVERY)
 	./$(TEST_SOLO)
+	./$(TEST_BRIGHTNESS)
 
 clean:
 	rm -rf $(BUILD_DIR)

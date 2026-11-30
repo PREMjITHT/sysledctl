@@ -19,13 +19,14 @@ extern "C" {
 
 /* Library status and error codes. */
 typedef enum {
-    SYSLED_OK              =  0,
-    SYSLED_ERR_INVALID_ARG = -1, /* NULL pointer or invalid argument */
-    SYSLED_ERR_NO_MEM      = -2, /* Memory allocation failure */
-    SYSLED_ERR_NOT_FOUND   = -3, /* Sysfs LED root or device not found */
-    SYSLED_ERR_PERMISSION  = -4, /* Insufficient permission to access sysfs */
-    SYSLED_ERR_IO          = -5, /* Filesystem or I/O error */
-    SYSLED_ERR_UNSUPPORTED = -6, /* Operation not supported for this LED type */
+    SYSLED_OK               =  0,
+    SYSLED_ERR_INVALID_ARG  = -1, /* NULL pointer or invalid argument */
+    SYSLED_ERR_NO_MEM       = -2, /* Memory allocation failure */
+    SYSLED_ERR_NOT_FOUND    = -3, /* Sysfs LED root or device not found */
+    SYSLED_ERR_PERMISSION   = -4, /* Insufficient permission to access sysfs */
+    SYSLED_ERR_IO           = -5, /* Filesystem or I/O error */
+    SYSLED_ERR_UNSUPPORTED  = -6, /* Operation not supported for this LED type */
+    SYSLED_ERR_OUT_OF_RANGE = -7, /* Brightness value exceeds max_brightness */
 } sysled_err_t;
 
 /* High-level LED classification derived from sysfs attributes. */
@@ -161,6 +162,33 @@ int sysled_set_state(sysled_t *led, bool on);
  * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
  */
 int sysled_get_state(const sysled_t *led, bool *is_on);
+
+/**
+ * sysled_set_brightness() - Set raw LED brightness (0 .. max_brightness).
+ *
+ * Works on any LED exposing a brightness attribute (single-channel or
+ * multicolour master brightness). Resets trigger to "none" when present.
+ * Returns SYSLED_ERR_OUT_OF_RANGE if @value exceeds max_brightness.
+ */
+int sysled_set_brightness(sysled_t *led, uint32_t value);
+
+/**
+ * sysled_get_brightness() - Read current raw LED brightness from sysfs.
+ */
+int sysled_get_brightness(const sysled_t *led, uint32_t *value);
+
+/**
+ * sysled_set_brightness_percent() - Set LED brightness as a percentage (0..100).
+ *
+ * Scales linearly to 0 .. max_brightness with integer rounding.
+ * Returns SYSLED_ERR_INVALID_ARG if @percent > 100.
+ */
+int sysled_set_brightness_percent(sysled_t *led, uint8_t percent);
+
+/**
+ * sysled_get_brightness_percent() - Read current LED brightness as 0..100%.
+ */
+int sysled_get_brightness_percent(const sysled_t *led, uint8_t *percent);
 
 /**
  * sysled_strerror() - Return a static human-readable string for an error code.

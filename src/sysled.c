@@ -251,6 +251,34 @@ int sysled_get_state(const sysled_t *led, bool *is_on)
     return sysled_solo_get_state(&led->info, is_on);
 }
 
+int sysled_set_brightness(sysled_t *led, uint32_t value)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_brightness_set(&led->info, value);
+}
+
+int sysled_get_brightness(const sysled_t *led, uint32_t *value)
+{
+    if (!led || !value)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_brightness_get(&led->info, value);
+}
+
+int sysled_set_brightness_percent(sysled_t *led, uint8_t percent)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_brightness_set_percent(&led->info, percent);
+}
+
+int sysled_get_brightness_percent(const sysled_t *led, uint8_t *percent)
+{
+    if (!led || !percent)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_brightness_get_percent(&led->info, percent);
+}
+
 const char *sysled_strerror(int err)
 {
     switch (err) {
@@ -268,6 +296,8 @@ const char *sysled_strerror(int err)
         return "I/O error";
     case SYSLED_ERR_UNSUPPORTED:
         return "Operation not supported for this LED type";
+    case SYSLED_ERR_OUT_OF_RANGE:
+        return "Brightness value out of range";
     default:
         return "Unknown error";
     }
