@@ -70,7 +70,7 @@ typedef struct sysled_ctx sysled_ctx_t;
 typedef struct sysled_handle sysled_t;
 
 /**
- * sysled_init() - Initialise a SysLED library context.
+ * sysled_init() - Initialise a SysLED library context using /sys/class/leds.
  *
  * @ctx  Output pointer receiving the allocated context on success.
  *
