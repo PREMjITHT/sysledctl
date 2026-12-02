@@ -89,15 +89,15 @@ const sysled_named_color_t *sysled_named_colors(size_t *count)
     return k_named_colors;
 }
 
-int sysled_multicolor_set_channels(const sysled_device_t *dev,
-                                   const uint32_t *values, size_t count)
+static int write_channels_attr(const sysled_device_t *dev,
+                               const uint32_t *values, size_t count,
+                               int *any_nonzero_out)
 {
     uint32_t max_br;
     int any_nonzero = 0;
     size_t buf_cap;
     size_t pos = 0;
     char *buf;
-    char br_str[32];
     int rc = validate_multicolor_device(dev);
 
     if (rc != SYSLED_OK)
@@ -131,17 +131,47 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
         pos += (size_t)n;
     }
 
+    rc = sysled_sysfs_write(dev->path, "multi_intensity", buf);
+    free(buf);
+    if (rc == SYSLED_OK && any_nonzero_out)
+        *any_nonzero_out = any_nonzero;
+    return rc;
+}
+
+int sysled_multicolor_write_channels(const sysled_device_t *dev,
+                                     const uint32_t *values, size_t count)
+{
+    return write_channels_attr(dev, values, count, NULL);
+}
+
+int sysled_multicolor_set_channels(const sysled_device_t *dev,
+                                   const uint32_t *values, size_t count)
+{
+    uint32_t max_br;
+    int any_nonzero = 0;
+    char br_str[32];
+    int rc = validate_multicolor_device(dev);
+
+    if (rc != SYSLED_OK)
+        return rc;
+
+    if (!values || count != dev->channel_count)
+        return SYSLED_ERR_INVALID_ARG;
+
+    max_br = sysled_effective_max_brightness(dev);
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i] > max_br)
+            return SYSLED_ERR_OUT_OF_RANGE;
+    }
+
     if (dev->capabilities & SYSLED_CAP_TRIGGER) {
         rc = sysled_sysfs_write(dev->path, "trigger", "none");
-        if (rc != SYSLED_OK) {
-            free(buf);
+        if (rc != SYSLED_OK)
             return rc;
-        }
     }
 
     /* Write multi_intensity before master brightness to avoid colour flicker. */
-    rc = sysled_sysfs_write(dev->path, "multi_intensity", buf);
-    free(buf);
+    rc = write_channels_attr(dev, values, count, &any_nonzero);
     if (rc != SYSLED_OK)
         return rc;
 
@@ -200,12 +230,14 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
     return (parsed == count) ? SYSLED_OK : SYSLED_ERR_IO;
 }
 
-int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
+static int map_rgb_to_channels(const sysled_device_t *dev, sysled_rgb_t rgb,
+                               uint32_t **out_vals)
 {
     uint32_t max_br;
     uint32_t *vals;
     int rc = validate_rgb_device(dev);
 
+    *out_vals = NULL;
     if (rc != SYSLED_OK)
         return rc;
 
@@ -222,6 +254,31 @@ int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
         else if (sysled_strcasecmp(dev->channels[i], "blue") == 0)
             vals[i] = scale_u8_to_hw(rgb.b, max_br);
     }
+
+    *out_vals = vals;
+    return SYSLED_OK;
+}
+
+int sysled_multicolor_write_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
+{
+    uint32_t *vals = NULL;
+    int rc = map_rgb_to_channels(dev, rgb, &vals);
+
+    if (rc != SYSLED_OK)
+        return rc;
+
+    rc = sysled_multicolor_write_channels(dev, vals, dev->channel_count);
+    free(vals);
+    return rc;
+}
+
+int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
+{
+    uint32_t *vals = NULL;
+    int rc = map_rgb_to_channels(dev, rgb, &vals);
+
+    if (rc != SYSLED_OK)
+        return rc;
 
     rc = sysled_multicolor_set_channels(dev, vals, dev->channel_count);
     free(vals);

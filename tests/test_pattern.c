@@ -210,11 +210,11 @@ static void test_rgb_patterns(const char *root)
     assert_attr(rgb_dir, "delay_off", "900");
     assert_attr(rgb_dir, "multi_intensity", "255 191 0");
 
-    /* Custom on/off pattern on RGB preserves colour and brightness */
+    /* Custom on/off pattern while [timer] is already active updates delays without rewriting trigger */
     write_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
     assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(300, 700)) == SYSLED_OK);
     assert_attr(rgb_dir, "brightness", "128");
-    assert_attr(rgb_dir, "trigger", "timer");
+    assert_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
     assert_attr(rgb_dir, "delay_on", "300");
     assert_attr(rgb_dir, "delay_off", "700");
     assert_attr(rgb_dir, "multi_intensity", "255 191 0");
@@ -300,6 +300,122 @@ static void test_pattern_errors(const char *root)
 
     /* NULL args */
     assert(sysled_set_pattern(NULL, SYSLED_PAT_TOGGLE) == SYSLED_ERR_INVALID_ARG);
+    assert(sysled_apply(NULL, NULL) == SYSLED_ERR_INVALID_ARG);
+
+    sysled_cleanup(ctx);
+}
+
+static void test_combined_apply(const char *root)
+{
+    char rgb_dir[320];
+    char solo_dir[320];
+    sysled_ctx_t *ctx = NULL;
+    sysled_t *led = NULL;
+    sysled_config_t cfg;
+
+    snprintf(rgb_dir, sizeof(rgb_dir), "%s/rgb:apply", root);
+    make_dir(rgb_dir);
+    write_attr(rgb_dir, "brightness", "0\n");
+    write_attr(rgb_dir, "max_brightness", "255\n");
+    write_attr(rgb_dir, "trigger", "[none] timer heartbeat\n");
+    write_attr(rgb_dir, "delay_on", "500\n");
+    write_attr(rgb_dir, "delay_off", "500\n");
+    write_attr(rgb_dir, "multi_index", "red green blue\n");
+    write_attr(rgb_dir, "multi_intensity", "0 0 0\n");
+
+    snprintf(solo_dir, sizeof(solo_dir), "%s/solo:apply", root);
+    make_dir(solo_dir);
+    write_attr(solo_dir, "brightness", "0\n");
+    write_attr(solo_dir, "max_brightness", "255\n");
+    write_attr(solo_dir, "trigger", "[none] timer heartbeat\n");
+    write_attr(solo_dir, "delay_on", "500\n");
+    write_attr(solo_dir, "delay_off", "500\n");
+
+    assert(sysled_init(&ctx) == SYSLED_OK);
+    assert(sysled_ctx_set_root(ctx, root) == SYSLED_OK);
+
+    /* Combined: -p heartbeat -c red -b 50% (scales multi_intensity for heartbeat) */
+    assert(sysled_open(ctx, "rgb:apply", &led) == SYSLED_OK);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_HEARTBEAT;
+    cfg.has_rgb = true;
+    cfg.rgb = SYSLED_COLOR_RED;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 50;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "128 0 0");
+    assert_attr(rgb_dir, "brightness", "128");
+    assert_attr(rgb_dir, "trigger", "heartbeat");
+
+    /* Combined: -p heartbeat -c blue -b 10% */
+    write_attr(rgb_dir, "trigger", "[none] timer heartbeat\n");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_HEARTBEAT;
+    cfg.has_rgb = true;
+    cfg.rgb = SYSLED_COLOR_BLUE;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 10;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "0 0 26");
+    assert_attr(rgb_dir, "brightness", "26");
+    assert_attr(rgb_dir, "trigger", "heartbeat");
+
+    /* Combined: -p 250 750 -c amber -b 200 */
+    write_attr(rgb_dir, "trigger", "[none] timer heartbeat\n");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_CUSTOM(250, 750);
+    cfg.has_rgb = true;
+    cfg.rgb = SYSLED_COLOR_AMBER;
+    cfg.has_brightness = true;
+    cfg.brightness = 200;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "255 191 0");
+    assert_attr(rgb_dir, "brightness", "200");
+    assert_attr(rgb_dir, "trigger", "timer");
+    assert_attr(rgb_dir, "delay_on", "250");
+    assert_attr(rgb_dir, "delay_off", "750");
+
+    /* Conflicting / empty configs rejected without mutating sysfs */
+    memset(&cfg, 0, sizeof(cfg));
+    assert(sysled_apply(led, &cfg) == SYSLED_ERR_INVALID_ARG);
+    cfg.has_brightness = true;
+    cfg.brightness = 100;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 50;
+    assert(sysled_apply(led, &cfg) == SYSLED_ERR_INVALID_ARG);
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_state = true;
+    cfg.state = true;
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_PULSE;
+    assert(sysled_apply(led, &cfg) == SYSLED_ERR_INVALID_ARG);
+    sysled_close(led);
+
+    /* Solo combined: -p fast-blink -b 50% */
+    assert(sysled_open(ctx, "solo:apply", &led) == SYSLED_OK);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_FAST_BLINK;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 50;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(solo_dir, "brightness", "128");
+    assert_attr(solo_dir, "trigger", "timer");
+    assert_attr(solo_dir, "delay_on", "150");
+    assert_attr(solo_dir, "delay_off", "150");
+
+    /* Solo rejects RGB in combined config */
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_rgb = true;
+    cfg.rgb = SYSLED_COLOR_RED;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 50;
+    assert(sysled_apply(led, &cfg) == SYSLED_ERR_UNSUPPORTED);
+    sysled_close(led);
 
     sysled_cleanup(ctx);
 }
@@ -314,6 +430,7 @@ int main(void)
     test_solo_patterns(root);
     test_rgb_patterns(root);
     test_pattern_errors(root);
+    test_combined_apply(root);
 
     rm_tree(root);
     printf("All SysLED pattern tests passed.\n");

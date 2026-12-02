@@ -37,12 +37,16 @@ static int is_supported_led(const sysled_device_t *dev)
     return 0;
 }
 
-static int trigger_is_available(const sysled_device_t *dev, const char *target)
+static int trigger_check(const sysled_device_t *dev, const char *target,
+                         int *is_active)
 {
     char *buf;
     const char *p;
     size_t target_len;
     int rc;
+
+    if (is_active)
+        *is_active = 0;
 
     if (!(dev->capabilities & SYSLED_CAP_TRIGGER))
         return SYSLED_ERR_UNSUPPORTED;
@@ -62,6 +66,7 @@ static int trigger_is_available(const sysled_device_t *dev, const char *target)
     while (*p != '\0') {
         const char *start;
         size_t len;
+        int bracketed = 0;
 
         while (*p != '\0' && sysled_is_space((unsigned char)*p))
             ++p;
@@ -76,9 +81,12 @@ static int trigger_is_available(const sysled_device_t *dev, const char *target)
         if (len >= 2u && start[0] == '[' && start[len - 1u] == ']') {
             ++start;
             len -= 2u;
+            bracketed = 1;
         }
 
         if (len == target_len && memcmp(start, target, len) == 0) {
+            if (is_active)
+                *is_active = bracketed;
             free(buf);
             return SYSLED_OK;
         }
@@ -203,7 +211,7 @@ static int apply_solid(const sysled_device_t *dev)
 
     if (dev->capabilities & SYSLED_CAP_MULTICOLOR) {
         char *target_str = NULL;
-        char br_str[32];
+        char br_str[32] = {0};
 
         rc = prepare_multicolor_buffers(dev, &target_str, NULL);
         if (rc != SYSLED_OK)
@@ -232,24 +240,27 @@ static int apply_solid(const sysled_device_t *dev)
 static int apply_timer(const sysled_device_t *dev,
                        uint32_t delay_on_ms, uint32_t delay_off_ms)
 {
-    char br_str[32];
+    char br_str[32] = {0};
     char on_str[32];
     char off_str[32];
     uint32_t target_br = 0;
+    int timer_active = 0;
     int rc;
 
     if (delay_on_ms == 0u || delay_off_ms == 0u)
         return SYSLED_ERR_INVALID_ARG;
 
-    rc = trigger_is_available(dev, "timer");
+    rc = trigger_check(dev, "timer", &timer_active);
     if (rc != SYSLED_OK)
         return rc;
 
-    rc = resolve_target_brightness(dev, &target_br);
-    if (rc != SYSLED_OK)
-        return rc;
+    if (!timer_active) {
+        rc = resolve_target_brightness(dev, &target_br);
+        if (rc != SYSLED_OK)
+            return rc;
+        snprintf(br_str, sizeof(br_str), "%u", (unsigned)target_br);
+    }
 
-    snprintf(br_str, sizeof(br_str), "%u", (unsigned)target_br);
     snprintf(on_str, sizeof(on_str), "%u", (unsigned)delay_on_ms);
     snprintf(off_str, sizeof(off_str), "%u", (unsigned)delay_off_ms);
 
@@ -269,13 +280,20 @@ static int apply_timer(const sysled_device_t *dev,
             return rc;
         }
 
-        rc = sysled_sysfs_write(dev->path, "brightness", br_str);
-        if (rc != SYSLED_OK)
-            goto restore_multi;
+        /*
+         * Only write brightness & trigger when activating timer from another
+         * trigger; writing brightness while timer is already active stops
+         * software blinking in the Linux LED core.
+         */
+        if (!timer_active) {
+            rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+            if (rc != SYSLED_OK)
+                goto restore_multi;
 
-        rc = sysled_sysfs_write(dev->path, "trigger", "timer");
-        if (rc != SYSLED_OK)
-            goto restore_multi;
+            rc = sysled_sysfs_write(dev->path, "trigger", "timer");
+            if (rc != SYSLED_OK)
+                goto restore_multi;
+        }
 
         rc = sysled_sysfs_write(dev->path, "delay_on", on_str);
         if (rc != SYSLED_OK)
@@ -295,14 +313,16 @@ restore_multi:
         return rc;
     }
 
-    /* Single-channel LED: set brightness first so timer uses it as ON level. */
-    rc = sysled_sysfs_write(dev->path, "brightness", br_str);
-    if (rc != SYSLED_OK)
-        return rc;
+    /* Single-channel LED: set brightness & trigger only if not already on timer. */
+    if (!timer_active) {
+        rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+        if (rc != SYSLED_OK)
+            return rc;
 
-    rc = sysled_sysfs_write(dev->path, "trigger", "timer");
-    if (rc != SYSLED_OK)
-        return rc;
+        rc = sysled_sysfs_write(dev->path, "trigger", "timer");
+        if (rc != SYSLED_OK)
+            return rc;
+    }
 
     rc = sysled_sysfs_write(dev->path, "delay_on", on_str);
     if (rc != SYSLED_OK)
@@ -313,11 +333,11 @@ restore_multi:
 
 static int apply_heartbeat(const sysled_device_t *dev)
 {
-    char br_str[32];
+    char br_str[32] = {0};
     uint32_t target_br = 0;
     int rc;
 
-    rc = trigger_is_available(dev, "heartbeat");
+    rc = trigger_check(dev, "heartbeat", NULL);
     if (rc != SYSLED_OK)
         return rc;
 

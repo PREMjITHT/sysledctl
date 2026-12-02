@@ -253,6 +253,171 @@ int sysled_set_pattern(sysled_t *led, sysled_pattern_t pattern)
     return sysled_pattern_set(&led->info, pattern);
 }
 
+static uint32_t scale_val(uint32_t val, uint32_t num, uint32_t den)
+{
+    uint32_t scaled;
+
+    if (val == 0u || num == 0u)
+        return 0u;
+
+    scaled = (uint32_t)(((uint64_t)val * (uint64_t)num + (uint64_t)(den / 2u)) /
+                        (uint64_t)den);
+    return (scaled == 0u) ? 1u : scaled;
+}
+
+int sysled_apply(sysled_t *led, const sysled_config_t *cfg)
+{
+    const sysled_device_t *dev;
+    uint32_t max_br;
+    bool has_br;
+    bool has_color;
+    int rc;
+
+    if (!led || !cfg)
+        return SYSLED_ERR_INVALID_ARG;
+
+    has_br = cfg->has_brightness || cfg->has_brightness_pct;
+    has_color = cfg->has_rgb || cfg->has_channels;
+
+    if (!cfg->has_state && !has_br && !has_color && !cfg->has_pattern)
+        return SYSLED_ERR_INVALID_ARG;
+    if (cfg->has_brightness && cfg->has_brightness_pct)
+        return SYSLED_ERR_INVALID_ARG;
+    if (cfg->has_rgb && cfg->has_channels)
+        return SYSLED_ERR_INVALID_ARG;
+    if (cfg->has_state && cfg->has_pattern)
+        return SYSLED_ERR_INVALID_ARG;
+
+    dev = &led->info;
+    max_br = sysled_effective_max_brightness(dev);
+
+    /* Validate all requested fields before mutating any sysfs attribute. */
+    if (cfg->has_rgb && !(dev->capabilities & SYSLED_CAP_RGB))
+        return SYSLED_ERR_UNSUPPORTED;
+
+    if (cfg->has_channels) {
+        if (!(dev->capabilities & SYSLED_CAP_MULTICOLOR))
+            return SYSLED_ERR_UNSUPPORTED;
+        if (!cfg->channels || cfg->channel_count != dev->channel_count)
+            return SYSLED_ERR_INVALID_ARG;
+        for (size_t i = 0; i < cfg->channel_count; ++i) {
+            if (cfg->channels[i] > max_br)
+                return SYSLED_ERR_OUT_OF_RANGE;
+        }
+    }
+
+    if (cfg->has_brightness) {
+        if (!(dev->capabilities & SYSLED_CAP_BRIGHTNESS))
+            return SYSLED_ERR_UNSUPPORTED;
+        if (cfg->brightness > max_br)
+            return SYSLED_ERR_OUT_OF_RANGE;
+    }
+
+    if (cfg->has_brightness_pct) {
+        if (!(dev->capabilities & SYSLED_CAP_BRIGHTNESS))
+            return SYSLED_ERR_UNSUPPORTED;
+        if (cfg->brightness_pct > 100u)
+            return SYSLED_ERR_INVALID_ARG;
+    }
+
+    if (cfg->has_pattern &&
+        cfg->pattern.mode == SYSLED_PATTERN_TIMER &&
+        (cfg->pattern.delay_on_ms == 0u || cfg->pattern.delay_off_ms == 0u))
+        return SYSLED_ERR_INVALID_ARG;
+
+    /* Explicit OFF state: optionally update channels, then turn off. */
+    if (cfg->has_state && !cfg->state) {
+        if (cfg->has_rgb) {
+            rc = sysled_multicolor_write_rgb(dev, cfg->rgb);
+            if (rc != SYSLED_OK)
+                return rc;
+        } else if (cfg->has_channels) {
+            rc = sysled_multicolor_write_channels(dev, cfg->channels,
+                                                  cfg->channel_count);
+            if (rc != SYSLED_OK)
+                return rc;
+        }
+        return sysled_set_state(led, false);
+    }
+
+    /*
+     * Linux kernel's heartbeat trigger always drives master brightness to
+     * max_brightness on every beat. For multicolour LEDs, bake the requested
+     * brightness into multi_intensity so heartbeat visibly dims.
+     */
+    bool scale_for_heartbeat = cfg->has_pattern &&
+                               cfg->pattern.mode == SYSLED_PATTERN_HEARTBEAT &&
+                               has_br &&
+                               (dev->capabilities & SYSLED_CAP_MULTICOLOR);
+    uint32_t hb_br = max_br;
+
+    if (scale_for_heartbeat) {
+        hb_br = cfg->has_brightness
+                    ? cfg->brightness
+                    : (uint32_t)(((uint64_t)cfg->brightness_pct * (uint64_t)max_br + 50u) / 100u);
+        if (hb_br == 0u)
+            return sysled_set_state(led, false);
+    }
+
+    /* Step 1: Apply colour/channels first (without flashing if brightness/pattern follows). */
+    if (cfg->has_rgb) {
+        sysled_rgb_t rgb = cfg->rgb;
+        if (scale_for_heartbeat) {
+            rgb.r = (uint8_t)scale_val(rgb.r, hb_br, max_br);
+            rgb.g = (uint8_t)scale_val(rgb.g, hb_br, max_br);
+            rgb.b = (uint8_t)scale_val(rgb.b, hb_br, max_br);
+        }
+        rc = (has_br || cfg->has_pattern)
+                 ? sysled_multicolor_write_rgb(dev, rgb)
+                 : sysled_multicolor_set_rgb(dev, rgb);
+        if (rc != SYSLED_OK)
+            return rc;
+    } else if (cfg->has_channels) {
+        if (scale_for_heartbeat) {
+            uint32_t *scaled = calloc(cfg->channel_count, sizeof(*scaled));
+            if (!scaled)
+                return SYSLED_ERR_NO_MEM;
+            for (size_t i = 0; i < cfg->channel_count; ++i)
+                scaled[i] = scale_val(cfg->channels[i], hb_br, max_br);
+            rc = sysled_multicolor_write_channels(dev, scaled, cfg->channel_count);
+            free(scaled);
+        } else {
+            rc = (has_br || cfg->has_pattern)
+                     ? sysled_multicolor_write_channels(dev, cfg->channels,
+                                                        cfg->channel_count)
+                     : sysled_multicolor_set_channels(dev, cfg->channels,
+                                                      cfg->channel_count);
+        }
+        if (rc != SYSLED_OK)
+            return rc;
+    }
+
+    /* Step 2: Apply brightness (resets trigger to "none" so pattern re-arms cleanly). */
+    if (has_br) {
+        if (cfg->has_state && cfg->state && !has_color &&
+            (dev->capabilities & SYSLED_CAP_MULTICOLOR)) {
+            rc = sysled_multicolor_set_state(dev, true);
+            if (rc != SYSLED_OK)
+                return rc;
+        }
+        rc = cfg->has_brightness
+                 ? sysled_brightness_set(dev, cfg->brightness)
+                 : sysled_brightness_set_percent(dev, cfg->brightness_pct);
+        if (rc != SYSLED_OK)
+            return rc;
+    }
+
+    /* Step 3: Apply pattern (preserves the colour and brightness written above). */
+    if (cfg->has_pattern)
+        return sysled_pattern_set(dev, cfg->pattern);
+
+    /* Step 4: Standalone ON state (when neither colour nor brightness was set). */
+    if (cfg->has_state && cfg->state && !has_color && !has_br)
+        return sysled_set_state(led, true);
+
+    return SYSLED_OK;
+}
+
 const char *sysled_strerror(int err)
 {
     switch (err) {

@@ -109,6 +109,31 @@ typedef struct {
     sysled_pattern_t pattern;
 } sysled_named_pattern_t;
 
+/*
+ * Combined LED configuration applied in hardware-safe order by sysled_apply().
+ * Set the corresponding has_* flag for each field you want to apply.
+ */
+typedef struct {
+    bool             has_state;
+    bool             state;              /* true = ON, false = OFF */
+
+    bool             has_brightness;
+    uint32_t         brightness;         /* Raw 0..max_brightness */
+
+    bool             has_brightness_pct;
+    uint8_t          brightness_pct;     /* Percentage 0..100 */
+
+    bool             has_rgb;
+    sysled_rgb_t     rgb;                /* 8-bit RGB 0..255 (auto-scaled) */
+
+    bool             has_channels;
+    const uint32_t  *channels;           /* Raw N-channel intensities */
+    size_t           channel_count;
+
+    bool             has_pattern;
+    sysled_pattern_t pattern;            /* Predefined or custom pattern */
+} sysled_config_t;
+
 /* Metadata describing a single discovered Linux LED class device. */
 typedef struct {
     char          *name;           /* Sysfs directory name (e.g. "status:green") */
@@ -192,6 +217,12 @@ int sysled_set_pattern(sysled_t *led, sysled_pattern_t pattern);
 /* Predefined named-pattern lookup (case-insensitive) and enumeration. */
 int sysled_pattern_from_name(const char *name, sysled_pattern_t *pattern);
 const sysled_named_pattern_t *sysled_named_patterns(size_t *count);
+
+/*
+ * Apply one or more settings (colour/channels, brightness, pattern, state)
+ * in hardware-safe order. Validates all requested fields before writing sysfs.
+ */
+int sysled_apply(sysled_t *led, const sysled_config_t *cfg);
 
 /* Diagnostic helpers */
 const char *sysled_strerror(int err);

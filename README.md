@@ -12,7 +12,8 @@ Lightweight, generic Linux userspace LED class library (`libsysled`) and CLI too
 - Raw N-channel multicolour control (`sysled_set_channels`, `sysled_get_channels`)
 - Hardware-independent 8-bit RGB control auto-scaled to device `max_brightness` (`sysled_set_rgb`, `sysled_get_rgb`, `SYSLED_COLOR_*`, `sysled_rgb_from_name`, `sysled_named_colors`)
 - Kernel-backed predefined and custom patterns for solo and multicolour LEDs (`sysled_set_pattern`, `SYSLED_PAT_*`, `SYSLED_PAT_CUSTOM`, `sysled_pattern_from_name`, `sysled_named_patterns`)
-- `sysledctl` CLI tool with LED-first commands
+- Combined multi-option configuration applied in hardware-safe order (`sysled_config_t`, `sysled_apply`)
+- `sysledctl` CLI tool with composable LED-first commands and short flags
 
 ## Project Structure
 
@@ -93,12 +94,11 @@ sudo ./build/bin/sysledctl rgb:indicator channels 100 150 200 50
 ./build/bin/sysledctl rgb:indicator channels
 
 # Predefined & custom patterns (works for both solo and RGB LEDs)
-sudo ./build/bin/sysledctl status:green pattern slow-blink
-sudo ./build/bin/sysledctl status:green pattern 250 750
-sudo ./build/bin/sysledctl rgb:indicator color red
-sudo ./build/bin/sysledctl rgb:indicator pattern pulse
-sudo ./build/bin/sysledctl rgb:indicator pattern 300 700
-sudo ./build/bin/sysledctl rgb:indicator pattern solid
+sudo ./build/bin/sysledctl status:green -p slow-blink
+sudo ./build/bin/sysledctl status:green -p 250 750 -b 50%
+sudo ./build/bin/sysledctl rgb:indicator -p heartbeat -c red -b 50%
+sudo ./build/bin/sysledctl rgb:indicator -c amber -p 300 700 -b 75%
+sudo ./build/bin/sysledctl rgb:indicator -p solid
 sudo ./build/bin/sysledctl rgb:indicator off
 ```
 
