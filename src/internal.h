@@ -52,4 +52,8 @@ int sysled_multicolor_get_rgb(const sysled_device_t *dev, sysled_rgb_t *rgb);
 int sysled_multicolor_set_state(const sysled_device_t *dev, bool on);
 int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on);
 
+/* Pattern, blinking & trigger inspection (src/control/pattern.c). */
+int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern);
+int sysled_trigger_get(const sysled_device_t *dev, char *buf, size_t buf_size);
+
 #endif /* SYSLED_INTERNAL_H */

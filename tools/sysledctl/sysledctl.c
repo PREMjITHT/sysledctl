@@ -17,6 +17,7 @@ static void print_usage(FILE *out, const char *prog)
             "Usage:\n"
             "  %s list\n"
             "  %s colors\n"
+            "  %s patterns\n"
             "  %s <led> on [-b <value|pct%%>]\n"
             "  %s <led> off\n"
             "  %s <led> status\n"
@@ -25,10 +26,13 @@ static void print_usage(FILE *out, const char *prog)
             "  %s <led> rgb [<r> <g> <b> | <name>] [-b <value|pct%%>]\n"
             "  %s <led> color <name> [-b <value|pct%%>]\n"
             "  %s <led> channels [<v1> <v2> ...]\n"
+            "  %s <led> pattern <name>\n"
+            "  %s <led> blink <on_ms> <off_ms>\n"
             "\n"
             "Options:\n"
             "  -h, --help  Show this help message\n",
-            prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
+            prog, prog, prog, prog, prog, prog, prog,
+            prog, prog, prog, prog, prog, prog);
 }
 
 static int parse_u32_slice(const char *s, size_t len, uint32_t *out)
@@ -274,6 +278,91 @@ static int cmd_colors(void)
     return EXIT_SUCCESS;
 }
 
+static int cmd_patterns(void)
+{
+    size_t count = 0;
+    const sysled_named_pattern_t *patterns = sysled_named_patterns(&count);
+
+    for (size_t i = 0; i < count; ++i) {
+        const sysled_pattern_t *p = &patterns[i].pattern;
+
+        switch (p->mode) {
+        case SYSLED_PATTERN_OFF:
+            printf("%-12s mode=off\n", patterns[i].name);
+            break;
+        case SYSLED_PATTERN_SOLID:
+            printf("%-12s mode=solid\n", patterns[i].name);
+            break;
+        case SYSLED_PATTERN_TIMER:
+            printf("%-12s mode=timer on=%ums off=%ums\n",
+                   patterns[i].name,
+                   (unsigned)p->delay_on_ms,
+                   (unsigned)p->delay_off_ms);
+            break;
+        case SYSLED_PATTERN_HEARTBEAT:
+            printf("%-12s mode=heartbeat\n", patterns[i].name);
+            break;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
+static int handle_pattern(sysled_t *led, const char *led_name,
+                          const char *prog, int argc, char **argv)
+{
+    sysled_pattern_t pat;
+    int rc;
+
+    if (argc != 3) {
+        print_usage(stderr, prog);
+        return EXIT_FAILURE;
+    }
+
+    if (sysled_pattern_from_name(argv[2], &pat) != SYSLED_OK) {
+        fprintf(stderr, "sysledctl: unknown pattern '%s' (run '%s patterns' to list)\n",
+                argv[2], prog);
+        return EXIT_FAILURE;
+    }
+
+    rc = sysled_set_pattern(led, pat);
+    if (rc != SYSLED_OK) {
+        fprintf(stderr, "sysledctl: failed to set pattern '%s' on '%s': %s\n",
+                argv[2], led_name, sysled_strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
+}
+
+static int handle_blink(sysled_t *led, const char *led_name,
+                        const char *prog, int argc, char **argv)
+{
+    uint32_t on_ms = 0;
+    uint32_t off_ms = 0;
+    int rc;
+
+    if (argc != 4) {
+        print_usage(stderr, prog);
+        return EXIT_FAILURE;
+    }
+
+    if (!parse_u32_slice(argv[2], strlen(argv[2]), &on_ms) ||
+        !parse_u32_slice(argv[3], strlen(argv[3]), &off_ms) ||
+        on_ms == 0u || off_ms == 0u) {
+        fprintf(stderr, "sysledctl: invalid blink delays (expected positive ms)\n");
+        return EXIT_FAILURE;
+    }
+
+    rc = sysled_blink(led, on_ms, off_ms);
+    if (rc != SYSLED_OK) {
+        fprintf(stderr, "sysledctl: failed to blink '%s': %s\n",
+                led_name, sysled_strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
+}
+
 static int cmd_list(sysled_ctx_t *ctx)
 {
     sysled_list_t list;
@@ -376,6 +465,10 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
         exit_code = handle_rgb_or_color(led, led_name, prog, argc, argv);
     } else if (strcmp(action, "channels") == 0) {
         exit_code = handle_channels(led, led_name, argc, argv);
+    } else if (strcmp(action, "pattern") == 0) {
+        exit_code = handle_pattern(led, led_name, prog, argc, argv);
+    } else if (strcmp(action, "blink") == 0) {
+        exit_code = handle_blink(led, led_name, prog, argc, argv);
     } else if (strcmp(action, "status") == 0) {
         if (argc != 2) {
             print_usage(stderr, prog);
@@ -385,6 +478,7 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
             uint32_t max_br = (info->max_brightness > 0u) ? info->max_brightness : 1u;
             uint32_t raw = 0;
             bool is_on = false;
+            char trigger[64];
 
             printf("name=%s type=%s", info->name, sysled_type_name(info->type));
 
@@ -397,6 +491,9 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
 
             if (sysled_get_state(led, &is_on) == SYSLED_OK)
                 printf(" state=%s", is_on ? "on" : "off");
+
+            if (sysled_get_trigger(led, trigger, sizeof(trigger)) == SYSLED_OK)
+                printf(" trigger=%s", trigger);
 
             if (info->channel_count > 0u && info->channels) {
                 uint32_t *vals = calloc(info->channel_count, sizeof(*vals));
@@ -415,7 +512,7 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
         }
     } else {
         fprintf(stderr,
-                "sysledctl: unknown action '%s' (expected: on, off, status, brightness, -b, rgb, color, channels)\n",
+                "sysledctl: unknown action '%s' (expected: on, off, status, brightness, -b, rgb, color, channels, pattern, blink)\n",
                 action);
         exit_code = EXIT_FAILURE;
     }
@@ -455,6 +552,8 @@ int main(int argc, char **argv)
     if (rem == 1) {
         if (strcmp(argv[argi], "colors") == 0)
             return cmd_colors();
+        if (strcmp(argv[argi], "patterns") == 0)
+            return cmd_patterns();
         if (strcmp(argv[argi], "list") != 0) {
             print_usage(stderr, prog);
             return EXIT_FAILURE;

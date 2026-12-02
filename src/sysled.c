@@ -246,6 +246,20 @@ int sysled_get_rgb(const sysled_t *led, sysled_rgb_t *rgb)
     return sysled_multicolor_get_rgb(&led->info, rgb);
 }
 
+int sysled_set_pattern(sysled_t *led, sysled_pattern_t pattern)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_pattern_set(&led->info, pattern);
+}
+
+int sysled_get_trigger(const sysled_t *led, char *buf, size_t buf_size)
+{
+    if (!led)
+        return SYSLED_ERR_INVALID_ARG;
+    return sysled_trigger_get(&led->info, buf, buf_size);
+}
+
 const char *sysled_strerror(int err)
 {
     switch (err) {
