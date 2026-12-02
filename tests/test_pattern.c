@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * test_pattern.c - Mock-sysfs tests for SysLED patterns, blinking, and triggers.
+ * test_pattern.c - Mock-sysfs tests for SysLED predefined and custom patterns.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -121,7 +121,6 @@ static void test_solo_patterns(const char *root)
     char solo_dir[320];
     sysled_ctx_t *ctx = NULL;
     sysled_t *led = NULL;
-    char trig[64];
 
     snprintf(solo_dir, sizeof(solo_dir), "%s/solo:status", root);
     make_dir(solo_dir);
@@ -135,22 +134,18 @@ static void test_solo_patterns(const char *root)
     assert(sysled_ctx_set_root(ctx, root) == SYSLED_OK);
     assert(sysled_open(ctx, "solo:status", &led) == SYSLED_OK);
 
-    /* Active trigger parsing */
-    assert(sysled_get_trigger(led, trig, sizeof(trig)) == SYSLED_OK);
-    assert(strcmp(trig, "none") == 0);
-
-    /* Toggle from brightness=0 uses max_brightness (255) */
+    /* Predefined toggle from brightness=0 uses max_brightness (255) */
     assert(sysled_set_pattern(led, SYSLED_PAT_TOGGLE) == SYSLED_OK);
     assert_attr(solo_dir, "brightness", "255");
     assert_attr(solo_dir, "trigger", "timer");
     assert_attr(solo_dir, "delay_on", "500");
     assert_attr(solo_dir, "delay_off", "500");
 
-    /* Custom blink preserving dimmed brightness (128) */
+    /* Custom pattern preserving dimmed brightness (128) via same sysled_set_pattern() */
     write_attr(solo_dir, "trigger", "none [timer] heartbeat\n");
     assert(sysled_set_brightness(led, 128) == SYSLED_OK);
     write_attr(solo_dir, "trigger", "[none] timer heartbeat\n");
-    assert(sysled_blink(led, 250, 750) == SYSLED_OK);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(250, 750)) == SYSLED_OK);
     assert_attr(solo_dir, "brightness", "128");
     assert_attr(solo_dir, "trigger", "timer");
     assert_attr(solo_dir, "delay_on", "250");
@@ -161,7 +156,7 @@ static void test_solo_patterns(const char *root)
     assert_attr(solo_dir, "trigger", "none");
     assert_attr(solo_dir, "brightness", "128");
 
-    /* Heartbeat trigger */
+    /* Heartbeat pattern */
     write_attr(solo_dir, "trigger", "[none] timer heartbeat\n");
     assert(sysled_set_pattern(led, SYSLED_PAT_HEARTBEAT) == SYSLED_OK);
     assert_attr(solo_dir, "brightness", "128");
@@ -204,7 +199,7 @@ static void test_rgb_patterns(const char *root)
     assert_attr(rgb_dir, "delay_off", "150");
     assert_attr(rgb_dir, "multi_intensity", "255 255 255");
 
-    /* Set colour + 50% brightness, then pulse preserves both colour and brightness */
+    /* Colour + 50% brightness, then predefined pulse preserves both */
     assert(sysled_set_rgb(led, SYSLED_COLOR_AMBER) == SYSLED_OK);
     assert(sysled_set_brightness_percent(led, 50) == SYSLED_OK);
     write_attr(rgb_dir, "trigger", "[none] timer heartbeat\n");
@@ -213,6 +208,15 @@ static void test_rgb_patterns(const char *root)
     assert_attr(rgb_dir, "trigger", "timer");
     assert_attr(rgb_dir, "delay_on", "100");
     assert_attr(rgb_dir, "delay_off", "900");
+    assert_attr(rgb_dir, "multi_intensity", "255 191 0");
+
+    /* Custom on/off pattern on RGB preserves colour and brightness */
+    write_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(300, 700)) == SYSLED_OK);
+    assert_attr(rgb_dir, "brightness", "128");
+    assert_attr(rgb_dir, "trigger", "timer");
+    assert_attr(rgb_dir, "delay_on", "300");
+    assert_attr(rgb_dir, "delay_off", "700");
     assert_attr(rgb_dir, "multi_intensity", "255 191 0");
 
     /* Heartbeat preserves colour and brightness */
@@ -245,7 +249,6 @@ static void test_pattern_errors(const char *root)
     char empty_dir[320];
     sysled_ctx_t *ctx = NULL;
     sysled_t *led = NULL;
-    char trig[32];
 
     /* Solo LED without trigger attribute */
     snprintf(notrig_dir, sizeof(notrig_dir), "%s/solo:notrig", root);
@@ -269,8 +272,8 @@ static void test_pattern_errors(const char *root)
 
     /* Missing trigger attribute */
     assert(sysled_open(ctx, "solo:notrig", &led) == SYSLED_OK);
-    assert(sysled_get_trigger(led, trig, sizeof(trig)) == SYSLED_ERR_UNSUPPORTED);
     assert(sysled_set_pattern(led, SYSLED_PAT_TOGGLE) == SYSLED_ERR_UNSUPPORTED);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(200, 200)) == SYSLED_ERR_UNSUPPORTED);
     assert(sysled_set_pattern(led, SYSLED_PAT_HEARTBEAT) == SYSLED_ERR_UNSUPPORTED);
     /* Solid & off still work without trigger attribute */
     assert(sysled_set_pattern(led, SYSLED_PAT_SOLID) == SYSLED_OK);
@@ -279,16 +282,14 @@ static void test_pattern_errors(const char *root)
     assert_attr(notrig_dir, "brightness", "0");
     sysled_close(led);
 
-    /* Unavailable kernel triggers */
+    /* Unavailable kernel triggers & invalid custom timings */
     assert(sysled_open(ctx, "solo:limited", &led) == SYSLED_OK);
-    assert(sysled_get_trigger(led, trig, sizeof(trig)) == SYSLED_OK);
-    assert(strcmp(trig, "none") == 0);
-    assert(sysled_get_trigger(led, trig, 2) == SYSLED_ERR_OUT_OF_RANGE);
     assert(sysled_set_pattern(led, SYSLED_PAT_SLOW_BLINK) == SYSLED_ERR_UNSUPPORTED);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(200, 800)) == SYSLED_ERR_UNSUPPORTED);
     assert(sysled_set_pattern(led, SYSLED_PAT_HEARTBEAT) == SYSLED_ERR_UNSUPPORTED);
-    assert(sysled_blink(led, 0, 0) == SYSLED_ERR_INVALID_ARG);
-    assert(sysled_blink(led, 0, 500) == SYSLED_ERR_INVALID_ARG);
-    assert(sysled_blink(led, 500, 0) == SYSLED_ERR_INVALID_ARG);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(0, 0)) == SYSLED_ERR_INVALID_ARG);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(0, 500)) == SYSLED_ERR_INVALID_ARG);
+    assert(sysled_set_pattern(led, SYSLED_PAT_CUSTOM(500, 0)) == SYSLED_ERR_INVALID_ARG);
     sysled_close(led);
 
     /* Unknown/empty LED */
@@ -299,7 +300,6 @@ static void test_pattern_errors(const char *root)
 
     /* NULL args */
     assert(sysled_set_pattern(NULL, SYSLED_PAT_TOGGLE) == SYSLED_ERR_INVALID_ARG);
-    assert(sysled_get_trigger(NULL, trig, sizeof(trig)) == SYSLED_ERR_INVALID_ARG);
 
     sysled_cleanup(ctx);
 }

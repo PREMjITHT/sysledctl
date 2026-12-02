@@ -11,7 +11,7 @@ Lightweight, generic Linux userspace LED class library (`libsysled`) and CLI too
 - Raw and percentage brightness control (`sysled_set_brightness`, `sysled_get_brightness`, `sysled_set_brightness_percent`, `sysled_get_brightness_percent`)
 - Raw N-channel multicolour control (`sysled_set_channels`, `sysled_get_channels`)
 - Hardware-independent 8-bit RGB control auto-scaled to device `max_brightness` (`sysled_set_rgb`, `sysled_get_rgb`, `SYSLED_COLOR_*`, `sysled_rgb_from_name`, `sysled_named_colors`)
-- Kernel-backed blinking, predefined patterns, and trigger inspection for solo and multicolour LEDs (`sysled_set_pattern`, `sysled_blink`, `SYSLED_PAT_*`, `sysled_pattern_from_name`, `sysled_named_patterns`, `sysled_get_trigger`)
+- Kernel-backed predefined and custom patterns for solo and multicolour LEDs (`sysled_set_pattern`, `SYSLED_PAT_*`, `SYSLED_PAT_CUSTOM`, `sysled_pattern_from_name`, `sysled_named_patterns`)
 - `sysledctl` CLI tool with LED-first commands
 
 ## Project Structure
@@ -30,7 +30,7 @@ src/
 └── control/
     ├── brightness.c           # Raw/% brightness & single-channel state
     ├── multicolor.c           # N-channel, auto-scaled RGB, named colours & state
-    └── pattern.c              # Blinking, predefined patterns & trigger inspection
+    └── pattern.c              # Predefined & custom patterns (kernel-driven)
 tools/
 └── sysledctl/
     └── sysledctl.c            # CLI tool (uses public sysled/sysled.h only)
@@ -65,8 +65,42 @@ make test     # Run mock-sysfs library unit tests
 ./build/bin/sysledctl <led> rgb [<r> <g> <b> | <name>] [-b <value|pct%>]
 ./build/bin/sysledctl <led> color <name> [-b <value|pct%>]
 ./build/bin/sysledctl <led> channels [<v1> <v2> ...]
-./build/bin/sysledctl <led> pattern <name>
-./build/bin/sysledctl <led> blink <on_ms> <off_ms>
+./build/bin/sysledctl <led> pattern <name | <on_ms> <off_ms>>
+```
+
+## Examples
+
+```sh
+# Discover LEDs, predefined colours, and predefined patterns
+./build/bin/sysledctl list
+./build/bin/sysledctl colors
+./build/bin/sysledctl patterns
+
+# Single-channel (solo) LED control
+sudo ./build/bin/sysledctl status:green on
+sudo ./build/bin/sysledctl status:green on -b 50%
+sudo ./build/bin/sysledctl status:green -b 128
+./build/bin/sysledctl status:green brightness
+./build/bin/sysledctl status:green status
+sudo ./build/bin/sysledctl status:green off
+
+# RGB & multicolour LED control
+sudo ./build/bin/sysledctl rgb:indicator color amber
+sudo ./build/bin/sysledctl rgb:indicator color cyan -b 50%
+sudo ./build/bin/sysledctl rgb:indicator rgb 255 128 0
+sudo ./build/bin/sysledctl rgb:indicator rgb 255 128 0 -b 75%
+./build/bin/sysledctl rgb:indicator rgb
+sudo ./build/bin/sysledctl rgb:indicator channels 100 150 200 50
+./build/bin/sysledctl rgb:indicator channels
+
+# Predefined & custom patterns (works for both solo and RGB LEDs)
+sudo ./build/bin/sysledctl status:green pattern slow-blink
+sudo ./build/bin/sysledctl status:green pattern 250 750
+sudo ./build/bin/sysledctl rgb:indicator color red
+sudo ./build/bin/sysledctl rgb:indicator pattern pulse
+sudo ./build/bin/sysledctl rgb:indicator pattern 300 700
+sudo ./build/bin/sysledctl rgb:indicator pattern solid
+sudo ./build/bin/sysledctl rgb:indicator off
 ```
 
 ## License

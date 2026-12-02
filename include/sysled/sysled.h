@@ -93,14 +93,15 @@ typedef struct {
     uint32_t              delay_off_ms; /* OFF duration in ms (for TIMER mode) */
 } sysled_pattern_t;
 
-/* Predefined patterns (pass directly to sysled_set_pattern()). */
-#define SYSLED_PAT_OFF        ((sysled_pattern_t){ SYSLED_PATTERN_OFF,         0u,    0u })
-#define SYSLED_PAT_SOLID      ((sysled_pattern_t){ SYSLED_PATTERN_SOLID,       0u,    0u })
-#define SYSLED_PAT_TOGGLE     ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     500u,  500u })
-#define SYSLED_PAT_SLOW_BLINK ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,    1000u, 1000u })
-#define SYSLED_PAT_FAST_BLINK ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     150u,  150u })
-#define SYSLED_PAT_PULSE      ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     100u,  900u })
-#define SYSLED_PAT_HEARTBEAT  ((sysled_pattern_t){ SYSLED_PATTERN_HEARTBEAT,   0u,    0u })
+/* Predefined and custom patterns (pass directly to sysled_set_pattern()). */
+#define SYSLED_PAT_OFF               ((sysled_pattern_t){ SYSLED_PATTERN_OFF,         0u,    0u })
+#define SYSLED_PAT_SOLID             ((sysled_pattern_t){ SYSLED_PATTERN_SOLID,       0u,    0u })
+#define SYSLED_PAT_TOGGLE            ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     500u,  500u })
+#define SYSLED_PAT_SLOW_BLINK        ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,    1000u, 1000u })
+#define SYSLED_PAT_FAST_BLINK        ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     150u,  150u })
+#define SYSLED_PAT_PULSE             ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,     100u,  900u })
+#define SYSLED_PAT_HEARTBEAT         ((sysled_pattern_t){ SYSLED_PATTERN_HEARTBEAT,   0u,    0u })
+#define SYSLED_PAT_CUSTOM(on, off)   ((sysled_pattern_t){ SYSLED_PATTERN_TIMER,    (on),  (off) })
 
 /* Entry in the predefined named-pattern table. */
 typedef struct {
@@ -182,25 +183,15 @@ int sysled_rgb_from_name(const char *name, sysled_rgb_t *rgb);
 const sysled_named_color_t *sysled_named_colors(size_t *count);
 
 /*
- * Pattern & blinking control (works on both single-channel and multicolour LEDs).
- * Accepts both custom sysled_pattern_t values and SYSLED_PAT_* constants.
+ * Pattern control (works on both single-channel and multicolour LEDs).
+ * Accepts both predefined SYSLED_PAT_* constants and SYSLED_PAT_CUSTOM(on, off).
  * Preserves existing brightness (>0) and multicolour channel values (non-zero).
  */
 int sysled_set_pattern(sysled_t *led, sysled_pattern_t pattern);
 
-static inline int sysled_blink(sysled_t *led,
-                               uint32_t delay_on_ms, uint32_t delay_off_ms)
-{
-    sysled_pattern_t p = { SYSLED_PATTERN_TIMER, delay_on_ms, delay_off_ms };
-    return sysled_set_pattern(led, p);
-}
-
 /* Predefined named-pattern lookup (case-insensitive) and enumeration. */
 int sysled_pattern_from_name(const char *name, sysled_pattern_t *pattern);
 const sysled_named_pattern_t *sysled_named_patterns(size_t *count);
-
-/* Read active kernel trigger name (parses [active] from sysfs trigger). */
-int sysled_get_trigger(const sysled_t *led, char *buf, size_t buf_size);
 
 /* Diagnostic helpers */
 const char *sysled_strerror(int err);
