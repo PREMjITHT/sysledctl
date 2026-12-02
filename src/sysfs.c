@@ -217,6 +217,7 @@ int sysled_sysfs_write(const char *dir, const char *attr, const char *value)
     if (fd < 0)
         return sysled_map_errno(saved_errno);
 
+    /* Sysfs attributes expect the entire value in a single write() syscall. */
     len = strlen(value);
     do {
         ret = write(fd, value, len);

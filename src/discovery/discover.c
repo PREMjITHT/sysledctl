@@ -107,6 +107,7 @@ int sysled_discover_dir(const char *root, sysled_list_t *list)
 
         rc = sysled_classify_device(&dev);
         if (rc == SYSLED_ERR_NOT_FOUND) {
+            /* Device disappeared (hot-unplugged) between stat() and classify. */
             sysled_device_free(&dev);
             continue;
         }
