@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+
 option('build_cli', type: 'boolean', value: true,
        description: 'Build the sysledctl CLI tool')
 option('build_tests', type: 'boolean', value: true,

@@ -8,6 +8,7 @@
 #include "internal.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -392,7 +393,7 @@ int sysled_apply(sysled_t *led, const sysled_config_t *cfg)
             return rc;
     }
 
-    /* Step 2: Apply brightness (resets trigger to "none" so pattern re-arms cleanly). */
+    /* Step 2: Apply brightness. */
     if (has_br) {
         if (cfg->has_state && cfg->state && !has_color &&
             (dev->capabilities & SYSLED_CAP_MULTICOLOR)) {
@@ -400,9 +401,24 @@ int sysled_apply(sysled_t *led, const sysled_config_t *cfg)
             if (rc != SYSLED_OK)
                 return rc;
         }
-        rc = cfg->has_brightness
-                 ? sysled_brightness_set(dev, cfg->brightness)
-                 : sysled_brightness_set_percent(dev, cfg->brightness_pct);
+        if (cfg->has_pattern) {
+            /*
+             * Write target brightness directly without writing trigger="none"
+             * first; Step 3 (sysled_pattern_set) configures the target trigger
+             * while preserving this brightness level.
+             */
+            uint32_t raw_br = cfg->has_brightness
+                                  ? cfg->brightness
+                                  : (uint32_t)(((uint64_t)cfg->brightness_pct *
+                                                (uint64_t)max_br + 50u) / 100u);
+            char br_str[32];
+            snprintf(br_str, sizeof(br_str), "%u", (unsigned)raw_br);
+            rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+        } else {
+            rc = cfg->has_brightness
+                     ? sysled_brightness_set(dev, cfg->brightness)
+                     : sysled_brightness_set_percent(dev, cfg->brightness_pct);
+        }
         if (rc != SYSLED_OK)
             return rc;
     }
