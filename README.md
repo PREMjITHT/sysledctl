@@ -54,18 +54,17 @@ make test     # Run mock-sysfs library unit tests
 ## CLI Usage
 
 ```sh
-./build/bin/sysledctl list
-./build/bin/sysledctl colors
-./build/bin/sysledctl patterns
-./build/bin/sysledctl <led> on [-b <value|pct%>]
-./build/bin/sysledctl <led> off
-./build/bin/sysledctl <led> status
-./build/bin/sysledctl <led> brightness [<value|pct%>]
-./build/bin/sysledctl <led> -b [<value|pct%>]
-./build/bin/sysledctl <led> rgb [<r> <g> <b> | <name>] [-b <value|pct%>]
-./build/bin/sysledctl <led> color <name> [-b <value|pct%>]
-./build/bin/sysledctl <led> channels [<v1> <v2> ...]
-./build/bin/sysledctl <led> pattern <name | <on_ms> <off_ms>>
+./build/bin/sysledctl -l, list                                         # List available LEDs
+./build/bin/sysledctl -c, colors                                       # List predefined colours
+./build/bin/sysledctl -p, patterns                                     # List predefined patterns
+./build/bin/sysledctl <led> on [-b <value|%>]                          # Turn LED on
+./build/bin/sysledctl <led> off                                        # Turn LED off
+./build/bin/sysledctl <led> -s, status                                 # Show LED status
+./build/bin/sysledctl <led> -b, brightness [<value|%>]                 # Get or set brightness
+./build/bin/sysledctl <led> -r, rgb [<r g b | name>] [-b <value|%>]    # Get or set RGB (0-255)
+./build/bin/sysledctl <led> -c, color <name> [-b <value|%>]            # Set predefined colour
+./build/bin/sysledctl <led> -C, channels [<v1 v2 ...>]                 # Get or set raw channels
+./build/bin/sysledctl <led> -p, pattern <name | on_ms off_ms>          # Set predefined/custom pattern
 ```
 
 ## Examples

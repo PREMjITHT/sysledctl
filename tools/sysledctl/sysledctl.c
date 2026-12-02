@@ -15,38 +15,31 @@ static void print_usage(FILE *out, const char *prog)
 {
     fprintf(out,
             "Usage:\n"
-            "  %s list\n"
-            "  %s colors\n"
-            "  %s patterns\n"
-            "  %s <led> on [-b <value|pct%%>]\n"
-            "  %s <led> off\n"
-            "  %s <led> status\n"
-            "  %s <led> brightness [<value|pct%%>]\n"
-            "  %s <led> -b [<value|pct%%>]\n"
-            "  %s <led> rgb [<r> <g> <b> | <name>] [-b <value|pct%%>]\n"
-            "  %s <led> color <name> [-b <value|pct%%>]\n"
-            "  %s <led> channels [<v1> <v2> ...]\n"
-            "  %s <led> pattern <name | <on_ms> <off_ms>>\n"
+            "  %s -l, list                                         # List available LEDs\n"
+            "  %s -c, colors                                       # List predefined colours\n"
+            "  %s -p, patterns                                     # List predefined patterns\n"
+            "  %s <led> on [-b <value|%%>]                          # Turn LED on\n"
+            "  %s <led> off                                        # Turn LED off\n"
+            "  %s <led> -s, status                                 # Show LED status\n"
+            "  %s <led> -b, brightness [<value|%%>]                 # Get or set brightness\n"
+            "  %s <led> -r, rgb [<r g b | name>] [-b <value|%%>]    # Get or set RGB (0-255)\n"
+            "  %s <led> -c, color <name> [-b <value|%%>]            # Set predefined colour\n"
+            "  %s <led> -C, channels [<v1 v2 ...>]                 # Get or set raw channels\n"
+            "  %s <led> -p, pattern <name | on_ms off_ms>          # Set predefined/custom pattern\n"
             "\n"
             "Options:\n"
             "  -h, --help  Show this help message\n",
             prog, prog, prog, prog, prog, prog,
-            prog, prog, prog, prog, prog, prog);
+            prog, prog, prog, prog, prog);
 
     fprintf(out,
             "\n"
             "Examples:\n"
             "  %s list\n"
-            "  %s status:green on\n"
             "  %s status:green on -b 50%%\n"
-            "  %s status:green -b 128\n"
-            "  %s status:green pattern slow-blink\n"
             "  %s status:green pattern 250 750\n"
             "  %s rgb:indicator color amber -b 50%%\n"
-            "  %s rgb:indicator rgb 255 128 0\n"
-            "  %s rgb:indicator pattern pulse\n"
-            "  %s rgb:indicator off\n",
-            prog, prog, prog, prog, prog,
+            "  %s rgb:indicator pattern pulse\n",
             prog, prog, prog, prog, prog);
 }
 
@@ -174,7 +167,8 @@ static int apply_rgb(sysled_t *led, const char *led_name,
 static int handle_rgb_or_color(sysled_t *led, const char *led_name,
                                const char *prog, int argc, char **argv)
 {
-    int is_color_cmd = (strcmp(argv[1], "color") == 0);
+    int is_color_cmd = (strcmp(argv[1], "color") == 0 ||
+                        strcmp(argv[1], "-c") == 0);
     sysled_rgb_t rgb = SYSLED_COLOR_OFF;
     const char *br_arg = NULL;
 
@@ -379,7 +373,7 @@ static int cmd_list(sysled_ctx_t *ctx)
     for (size_t i = 0; i < list.count; ++i) {
         const sysled_device_t *d = &list.items[i];
 
-        printf("%-24s type=%-10s max=%u",
+        printf("led=%-20s type=%-10s max=%u",
                d->name, sysled_type_name(d->type), (unsigned)d->max_brightness);
 
         if (d->channel_count > 0u && d->channels) {
@@ -458,13 +452,14 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
             print_usage(stderr, prog);
             exit_code = EXIT_FAILURE;
         }
-    } else if (strcmp(action, "rgb") == 0 || strcmp(action, "color") == 0) {
+    } else if (strcmp(action, "rgb") == 0 || strcmp(action, "-r") == 0 ||
+               strcmp(action, "color") == 0 || strcmp(action, "-c") == 0) {
         exit_code = handle_rgb_or_color(led, led_name, prog, argc, argv);
-    } else if (strcmp(action, "channels") == 0) {
+    } else if (strcmp(action, "channels") == 0 || strcmp(action, "-C") == 0) {
         exit_code = handle_channels(led, led_name, argc, argv);
-    } else if (strcmp(action, "pattern") == 0) {
+    } else if (strcmp(action, "pattern") == 0 || strcmp(action, "-p") == 0) {
         exit_code = handle_pattern(led, led_name, prog, argc, argv);
-    } else if (strcmp(action, "status") == 0) {
+    } else if (strcmp(action, "status") == 0 || strcmp(action, "-s") == 0) {
         if (argc != 2) {
             print_usage(stderr, prog);
             exit_code = EXIT_FAILURE;
@@ -503,7 +498,7 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
         }
     } else {
         fprintf(stderr,
-                "sysledctl: unknown action '%s' (expected: on, off, status, brightness, -b, rgb, color, channels, pattern)\n",
+                "sysledctl: unknown action '%s' (expected: on, off, status/-s, brightness/-b, rgb/-r, color/-c, channels/-C, pattern/-p)\n",
                 action);
         exit_code = EXIT_FAILURE;
     }
@@ -517,39 +512,42 @@ int main(int argc, char **argv)
     const char *prog = (argc > 0 && argv[0]) ? argv[0] : "sysledctl";
     int argi = 1;
 
-    while (argi < argc) {
-        if (strcmp(argv[argi], "-h") == 0 || strcmp(argv[argi], "--help") == 0) {
-            print_usage(stdout, prog);
-            return EXIT_SUCCESS;
-        }
-        if (strcmp(argv[argi], "--") == 0) {
-            ++argi;
-            break;
-        }
-        if (argv[argi][0] == '-') {
-            fprintf(stderr, "sysledctl: unknown option '%s'\n", argv[argi]);
-            print_usage(stderr, prog);
-            return EXIT_FAILURE;
-        }
-        break;
-    }
-
-    int rem = argc - argi;
-    if (rem < 1) {
+    if (argc < 2) {
         print_usage(stderr, prog);
         return EXIT_FAILURE;
     }
 
-    if (rem == 1) {
-        if (strcmp(argv[argi], "colors") == 0)
+    if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+        print_usage(stdout, prog);
+        return EXIT_SUCCESS;
+    }
+
+    if (argc == 2) {
+        if (strcmp(argv[1], "colors") == 0 || strcmp(argv[1], "-c") == 0)
             return cmd_colors();
-        if (strcmp(argv[argi], "patterns") == 0)
+        if (strcmp(argv[1], "patterns") == 0 || strcmp(argv[1], "-p") == 0)
             return cmd_patterns();
-        if (strcmp(argv[argi], "list") != 0) {
+        if (strcmp(argv[1], "list") != 0 && strcmp(argv[1], "-l") != 0) {
+            if (argv[1][0] == '-')
+                fprintf(stderr, "sysledctl: unknown option '%s'\n", argv[1]);
+            print_usage(stderr, prog);
+            return EXIT_FAILURE;
+        }
+    } else {
+        if (strcmp(argv[argi], "--") == 0) {
+            ++argi;
+        } else if (argv[argi][0] == '-') {
+            fprintf(stderr, "sysledctl: unknown option '%s'\n", argv[argi]);
+            print_usage(stderr, prog);
+            return EXIT_FAILURE;
+        }
+        if (argc - argi < 2) {
             print_usage(stderr, prog);
             return EXIT_FAILURE;
         }
     }
+
+    int rem = argc - argi;
 
     sysled_ctx_t *ctx = NULL;
     int rc = sysled_init(&ctx);
