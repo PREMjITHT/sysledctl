@@ -1,64 +1,44 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * multicolor.c - Generic N-channel and RGB control for Linux multicolour LEDs.
- *
- * Uses multi_intensity and master brightness under /sys/class/leds/<name>,
- * mapping RGB channels dynamically according to the multi_index ordering
- * discovered when the LED was opened.
+ * multicolor.c - Generic N-channel, auto-scaled RGB, named colours, and
+ * ON/OFF state control for Linux multicolour LEDs.
  */
 
-#include "control_internal.h"
+#include "internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #define SYSLED_MULTI_BUF_SIZE 4096u
 
-static int is_ascii_space(unsigned char c)
+static const sysled_named_color_t k_named_colors[] = {
+    { "off",     {   0u,   0u,   0u } },
+    { "red",     { 255u,   0u,   0u } },
+    { "green",   {   0u, 255u,   0u } },
+    { "blue",    {   0u,   0u, 255u } },
+    { "yellow",  { 255u, 255u,   0u } },
+    { "cyan",    {   0u, 255u, 255u } },
+    { "magenta", { 255u,   0u, 255u } },
+    { "white",   { 255u, 255u, 255u } },
+    { "orange",  { 255u, 128u,   0u } },
+    { "amber",   { 255u, 191u,   0u } },
+    { "purple",  { 128u,   0u, 255u } },
+};
+
+static const size_t k_named_color_count =
+    sizeof(k_named_colors) / sizeof(k_named_colors[0]);
+
+static uint32_t scale_u8_to_hw(uint8_t ch8, uint32_t max_br)
 {
-    return (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+    return (uint32_t)(((uint64_t)ch8 * (uint64_t)max_br + 127u) / 255u);
 }
 
-static unsigned char ascii_tolower(unsigned char c)
+static uint8_t scale_hw_to_u8(uint32_t raw, uint32_t max_br)
 {
-    if (c >= 'A' && c <= 'Z')
-        return (unsigned char)(c + ('a' - 'A'));
-    return c;
-}
-
-static int ascii_strcasecmp(const char *a, const char *b)
-{
-    while (*a != '\0' && *b != '\0') {
-        unsigned char ca = ascii_tolower((unsigned char)*a);
-        unsigned char cb = ascii_tolower((unsigned char)*b);
-        if (ca != cb)
-            return (int)ca - (int)cb;
-        ++a;
-        ++b;
-    }
-    return (int)ascii_tolower((unsigned char)*a) -
-           (int)ascii_tolower((unsigned char)*b);
-}
-
-static int parse_u32_token(const char *tok, size_t len, uint32_t *out)
-{
-    uint64_t acc = 0;
-
-    if (!tok || len == 0)
-        return 0;
-
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char c = (unsigned char)tok[i];
-        if (c < '0' || c > '9')
-            return 0;
-        acc = acc * 10u + (uint64_t)(c - '0');
-        if (acc > UINT32_MAX)
-            return 0;
-    }
-
-    *out = (uint32_t)acc;
-    return 1;
+    if (raw > max_br)
+        raw = max_br;
+    return (uint8_t)(((uint64_t)raw * 255u + (uint64_t)(max_br / 2u)) /
+                     (uint64_t)max_br);
 }
 
 static int validate_multicolor_device(const sysled_device_t *dev)
@@ -87,6 +67,28 @@ static int validate_rgb_device(const sysled_device_t *dev)
     return SYSLED_OK;
 }
 
+int sysled_rgb_from_name(const char *name, sysled_rgb_t *rgb)
+{
+    if (!name || name[0] == '\0' || !rgb)
+        return SYSLED_ERR_INVALID_ARG;
+
+    for (size_t i = 0; i < k_named_color_count; ++i) {
+        if (sysled_strcasecmp(name, k_named_colors[i].name) == 0) {
+            *rgb = k_named_colors[i].rgb;
+            return SYSLED_OK;
+        }
+    }
+
+    return SYSLED_ERR_INVALID_ARG;
+}
+
+const sysled_named_color_t *sysled_named_colors(size_t *count)
+{
+    if (count)
+        *count = k_named_color_count;
+    return k_named_colors;
+}
+
 int sysled_multicolor_set_channels(const sysled_device_t *dev,
                                    const uint32_t *values, size_t count)
 {
@@ -96,9 +98,8 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
     size_t pos = 0;
     char *buf;
     char br_str[32];
-    int rc;
+    int rc = validate_multicolor_device(dev);
 
-    rc = validate_multicolor_device(dev);
     if (rc != SYSLED_OK)
         return rc;
 
@@ -113,7 +114,6 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
             any_nonzero = 1;
     }
 
-    /* Each uint32_t takes at most 10 digits plus a separator space. */
     if (count > (SIZE_MAX - 1u) / 12u)
         return SYSLED_ERR_NO_MEM;
     buf_cap = count * 12u + 1u;
@@ -132,7 +132,7 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
     }
 
     if (dev->capabilities & SYSLED_CAP_TRIGGER) {
-        rc = sysled_ctrl_write_attr(dev->path, "trigger", "none");
+        rc = sysled_sysfs_write(dev->path, "trigger", "none");
         if (rc != SYSLED_OK) {
             free(buf);
             return rc;
@@ -140,13 +140,13 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
     }
 
     /* Write multi_intensity before master brightness to avoid colour flicker. */
-    rc = sysled_ctrl_write_attr(dev->path, "multi_intensity", buf);
+    rc = sysled_sysfs_write(dev->path, "multi_intensity", buf);
     free(buf);
     if (rc != SYSLED_OK)
         return rc;
 
     snprintf(br_str, sizeof(br_str), "%u", (unsigned)(any_nonzero ? max_br : 0u));
-    return sysled_ctrl_write_attr(dev->path, "brightness", br_str);
+    return sysled_sysfs_write(dev->path, "brightness", br_str);
 }
 
 int sysled_multicolor_get_channels(const sysled_device_t *dev,
@@ -155,9 +155,8 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
     char *buf;
     const char *p;
     size_t parsed = 0;
-    int rc;
+    int rc = validate_multicolor_device(dev);
 
-    rc = validate_multicolor_device(dev);
     if (rc != SYSLED_OK)
         return rc;
 
@@ -168,7 +167,7 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
     if (!buf)
         return SYSLED_ERR_NO_MEM;
 
-    rc = sysled_ctrl_read_attr(dev->path, "multi_intensity", buf, SYSLED_MULTI_BUF_SIZE);
+    rc = sysled_sysfs_read(dev->path, "multi_intensity", buf, SYSLED_MULTI_BUF_SIZE);
     if (rc != SYSLED_OK) {
         free(buf);
         return rc;
@@ -180,17 +179,17 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
         size_t len;
         uint32_t val = 0;
 
-        while (*p != '\0' && is_ascii_space((unsigned char)*p))
+        while (*p != '\0' && sysled_is_space((unsigned char)*p))
             ++p;
         if (*p == '\0')
             break;
 
         start = p;
-        while (*p != '\0' && !is_ascii_space((unsigned char)*p))
+        while (*p != '\0' && !sysled_is_space((unsigned char)*p))
             ++p;
         len = (size_t)(p - start);
 
-        if (parsed >= count || !parse_u32_token(start, len, &val)) {
+        if (parsed >= count || !sysled_parse_u32_slice(start, len, &val)) {
             free(buf);
             return SYSLED_ERR_IO;
         }
@@ -198,18 +197,15 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
     }
 
     free(buf);
-    if (parsed != count)
-        return SYSLED_ERR_IO;
-
-    return SYSLED_OK;
+    return (parsed == count) ? SYSLED_OK : SYSLED_ERR_IO;
 }
 
 int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
 {
+    uint32_t max_br;
     uint32_t *vals;
-    int rc;
+    int rc = validate_rgb_device(dev);
 
-    rc = validate_rgb_device(dev);
     if (rc != SYSLED_OK)
         return rc;
 
@@ -217,13 +213,14 @@ int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
     if (!vals)
         return SYSLED_ERR_NO_MEM;
 
+    max_br = sysled_effective_max_brightness(dev);
     for (size_t i = 0; i < dev->channel_count; ++i) {
-        if (ascii_strcasecmp(dev->channels[i], "red") == 0)
-            vals[i] = rgb.r;
-        else if (ascii_strcasecmp(dev->channels[i], "green") == 0)
-            vals[i] = rgb.g;
-        else if (ascii_strcasecmp(dev->channels[i], "blue") == 0)
-            vals[i] = rgb.b;
+        if (sysled_strcasecmp(dev->channels[i], "red") == 0)
+            vals[i] = scale_u8_to_hw(rgb.r, max_br);
+        else if (sysled_strcasecmp(dev->channels[i], "green") == 0)
+            vals[i] = scale_u8_to_hw(rgb.g, max_br);
+        else if (sysled_strcasecmp(dev->channels[i], "blue") == 0)
+            vals[i] = scale_u8_to_hw(rgb.b, max_br);
     }
 
     rc = sysled_multicolor_set_channels(dev, vals, dev->channel_count);
@@ -233,6 +230,7 @@ int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb)
 
 int sysled_multicolor_get_rgb(const sysled_device_t *dev, sysled_rgb_t *rgb)
 {
+    uint32_t max_br;
     uint32_t *vals;
     int found_r = 0;
     int found_g = 0;
@@ -256,24 +254,22 @@ int sysled_multicolor_get_rgb(const sysled_device_t *dev, sysled_rgb_t *rgb)
         return rc;
     }
 
+    max_br = sysled_effective_max_brightness(dev);
     for (size_t i = 0; i < dev->channel_count; ++i) {
-        if (!found_r && ascii_strcasecmp(dev->channels[i], "red") == 0) {
-            rgb->r = vals[i];
+        if (!found_r && sysled_strcasecmp(dev->channels[i], "red") == 0) {
+            rgb->r = scale_hw_to_u8(vals[i], max_br);
             found_r = 1;
-        } else if (!found_g && ascii_strcasecmp(dev->channels[i], "green") == 0) {
-            rgb->g = vals[i];
+        } else if (!found_g && sysled_strcasecmp(dev->channels[i], "green") == 0) {
+            rgb->g = scale_hw_to_u8(vals[i], max_br);
             found_g = 1;
-        } else if (!found_b && ascii_strcasecmp(dev->channels[i], "blue") == 0) {
-            rgb->b = vals[i];
+        } else if (!found_b && sysled_strcasecmp(dev->channels[i], "blue") == 0) {
+            rgb->b = scale_hw_to_u8(vals[i], max_br);
             found_b = 1;
         }
     }
 
     free(vals);
-    if (!found_r || !found_g || !found_b)
-        return SYSLED_ERR_UNSUPPORTED;
-
-    return SYSLED_OK;
+    return (found_r && found_g && found_b) ? SYSLED_OK : SYSLED_ERR_UNSUPPORTED;
 }
 
 int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
@@ -281,16 +277,13 @@ int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
     uint32_t max_br;
     uint32_t *vals;
     int any_nonzero = 0;
-    int rc;
+    int rc = validate_multicolor_device(dev);
 
-    rc = validate_multicolor_device(dev);
     if (rc != SYSLED_OK)
         return rc;
 
-    if (!on) {
-        /* Preserve multi_intensity so a subsequent ON restores the colour. */
+    if (!on)
         return sysled_brightness_set(dev, 0u);
-    }
 
     max_br = sysled_effective_max_brightness(dev);
     vals = calloc(dev->channel_count, sizeof(*vals));
@@ -315,7 +308,6 @@ int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
         return sysled_brightness_set(dev, max_br);
     }
 
-    /* All channels are 0 (e.g. fresh after boot): light all channels at max. */
     for (size_t i = 0; i < dev->channel_count; ++i)
         vals[i] = max_br;
 

@@ -7,9 +7,10 @@ Lightweight, generic Linux userspace LED class library (`libsysled`) and CLI too
 - Library foundation (`sysled_init`, `sysled_cleanup`, error/type helpers)
 - Dynamic LED discovery from `/sys/class/leds/` (`sysled_discover`, `sysled_list_free`)
 - LED classification from standard Linux LED class sysfs attributes (`brightness`, `max_brightness`, `trigger`, `multi_index`, `multi_intensity`)
-- Solo (single-channel) LED ON/OFF control (`sysled_open`, `sysled_close`, `sysled_get_info`, `sysled_on`, `sysled_off`, `sysled_set_state`, `sysled_get_state`)
+- Uniform ON/OFF and state control for single-channel and multicolour LEDs (`sysled_open`, `sysled_close`, `sysled_get_info`, `sysled_set_state`, `sysled_get_state`, `sysled_on`, `sysled_off`)
 - Raw and percentage brightness control (`sysled_set_brightness`, `sysled_get_brightness`, `sysled_set_brightness_percent`, `sysled_get_brightness_percent`)
-- Generic N-channel and order-independent RGB multicolour LED control (`sysled_set_channels`, `sysled_get_channels`, `sysled_set_rgb`, `sysled_get_rgb`, plus multicolour `sysled_off`)
+- Raw N-channel multicolour control (`sysled_set_channels`, `sysled_get_channels`)
+- Hardware-independent 8-bit RGB control auto-scaled to device `max_brightness` (`sysled_set_rgb`, `sysled_get_rgb`, `SYSLED_COLOR_*`, `sysled_rgb_from_name`, `sysled_named_colors`)
 - `sysledctl` CLI tool with LED-first commands
 
 ## Project Structure
@@ -19,16 +20,15 @@ include/
 └── sysled/
     └── sysled.h               # Public API header
 src/
+├── internal.h                 # Shared private internal header
+├── sysfs.c                    # Shared path, parsing & sysfs I/O helpers
 ├── sysled.c                   # Public API entry points & lifecycle
 ├── discovery/
-│   ├── discovery_internal.h   # Private discovery header
 │   ├── discover.c             # Sysfs enumeration
 │   └── classify.c             # Attribute-based classification
 └── control/
-    ├── control_internal.h     # Private control header
-    ├── brightness.c           # Raw & percentage brightness + shared sysfs I/O
-    ├── solo.c                 # Solo (single-channel) ON/OFF control
-    └── multicolor.c           # N-channel & RGB multicolour control
+    ├── brightness.c           # Raw/% brightness & single-channel state
+    └── multicolor.c           # N-channel, auto-scaled RGB, named colours & state
 tools/
 └── sysledctl/
     └── sysledctl.c            # CLI tool (uses public sysled/sysled.h only)
@@ -52,12 +52,14 @@ make test     # Run mock-sysfs library unit tests
 
 ```sh
 ./build/bin/sysledctl list
+./build/bin/sysledctl colors
 ./build/bin/sysledctl <led> on [-b <value|pct%>]
 ./build/bin/sysledctl <led> off
 ./build/bin/sysledctl <led> status
 ./build/bin/sysledctl <led> brightness [<value|pct%>]
 ./build/bin/sysledctl <led> -b [<value|pct%>]
-./build/bin/sysledctl <led> rgb [<r> <g> <b> [-b <value|pct%>]]
+./build/bin/sysledctl <led> rgb [<r> <g> <b> | <name>] [-b <value|pct%>]
+./build/bin/sysledctl <led> color <name> [-b <value|pct%>]
 ./build/bin/sysledctl <led> channels [<v1> <v2> ...]
 ```
 

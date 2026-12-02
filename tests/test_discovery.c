@@ -5,7 +5,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#include "discovery/discovery_internal.h"
+#include "internal.h"
 #include "sysled/sysled.h"
 
 #include <assert.h>

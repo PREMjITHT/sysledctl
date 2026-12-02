@@ -21,11 +21,11 @@ TEST_BRIGHTNESS := $(TEST_DIR)/test_brightness
 TEST_MULTICOLOR := $(TEST_DIR)/test_multicolor
 TEST_BINS       := $(TEST_DISCOVERY) $(TEST_SOLO) $(TEST_BRIGHTNESS) $(TEST_MULTICOLOR)
 
-LIB_SRCS := src/sysled.c \
+LIB_SRCS := src/sysfs.c \
+            src/sysled.c \
             src/discovery/discover.c \
             src/discovery/classify.c \
             src/control/brightness.c \
-            src/control/solo.c \
             src/control/multicolor.c
 LIB_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/lib/%.o,$(LIB_SRCS))
 
@@ -33,9 +33,7 @@ CLI_SRCS := tools/sysledctl/sysledctl.c
 CLI_OBJS := $(patsubst tools/sysledctl/%.c,$(OBJ_DIR)/cli/%.o,$(CLI_SRCS))
 
 PUBLIC_HDRS := include/sysled/sysled.h
-LIB_HDRS    := $(PUBLIC_HDRS) \
-               src/discovery/discovery_internal.h \
-               src/control/control_internal.h
+LIB_HDRS    := $(PUBLIC_HDRS) src/internal.h
 
 .PHONY: all lib cli test clean
 
