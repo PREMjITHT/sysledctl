@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * sysfs.c - Shared string, path, integer parsing, and sysfs I/O helpers.
+ * sysfs.c - Shared string, path, token, formatting, and sysfs I/O helpers.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -27,6 +28,28 @@ static unsigned char ascii_tolower(unsigned char c)
 int sysled_is_space(unsigned char c)
 {
     return (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+}
+
+int sysled_next_token(const char **cursor, const char **tok, size_t *len)
+{
+    const char *p = *cursor;
+    const char *start;
+
+    while (*p != '\0' && sysled_is_space((unsigned char)*p))
+        ++p;
+    if (*p == '\0') {
+        *cursor = p;
+        return 0;
+    }
+
+    start = p;
+    while (*p != '\0' && !sysled_is_space((unsigned char)*p))
+        ++p;
+
+    *tok = start;
+    *len = (size_t)(p - start);
+    *cursor = p;
+    return 1;
 }
 
 int sysled_strcasecmp(const char *a, const char *b)
@@ -117,25 +140,64 @@ int sysled_parse_u32_slice(const char *tok, size_t len, uint32_t *out)
 int sysled_parse_u32(const char *text, uint32_t *out)
 {
     const char *p = text;
-    const char *start;
-    size_t len;
+    const char *tok = NULL;
+    size_t len = 0;
 
     if (!text || !out)
         return 0;
 
-    while (*p != '\0' && sysled_is_space((unsigned char)*p))
-        ++p;
-    start = p;
-    while (*p != '\0' && !sysled_is_space((unsigned char)*p))
-        ++p;
-    len = (size_t)(p - start);
-
-    while (*p != '\0' && sysled_is_space((unsigned char)*p))
-        ++p;
-    if (*p != '\0' || len == 0u)
+    if (!sysled_next_token(&p, &tok, &len))
         return 0;
 
-    return sysled_parse_u32_slice(start, len, out);
+    while (*p != '\0' && sysled_is_space((unsigned char)*p))
+        ++p;
+    if (*p != '\0')
+        return 0;
+
+    return sysled_parse_u32_slice(tok, len, out);
+}
+
+int sysled_format_u32_list(const uint32_t *vals, size_t count, char **out)
+{
+    size_t cap;
+    size_t pos = 0;
+    char *buf;
+
+    *out = NULL;
+    if (count > (SIZE_MAX - 1u) / 12u)
+        return SYSLED_ERR_NO_MEM;
+
+    cap = count * 12u + 1u;
+    buf = malloc(cap);
+    if (!buf)
+        return SYSLED_ERR_NO_MEM;
+
+    for (size_t i = 0; i < count; ++i) {
+        int n = snprintf(buf + pos, cap - pos, "%s%u",
+                         (i > 0u) ? " " : "", (unsigned)vals[i]);
+        if (n < 0 || (size_t)n >= cap - pos) {
+            free(buf);
+            return SYSLED_ERR_IO;
+        }
+        pos += (size_t)n;
+    }
+
+    *out = buf;
+    return SYSLED_OK;
+}
+
+int sysled_channels_any_nonzero(const uint32_t *vals, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (vals[i] > 0u)
+            return 1;
+    }
+    return 0;
+}
+
+uint32_t sysled_percent_to_raw(uint8_t percent, uint32_t max_br)
+{
+    return (uint32_t)(((uint64_t)percent * (uint64_t)max_br + 50u) / 100u);
 }
 
 int sysled_sysfs_write(const char *dir, const char *attr, const char *value)
@@ -169,6 +231,14 @@ int sysled_sysfs_write(const char *dir, const char *attr, const char *value)
         return SYSLED_ERR_IO;
 
     return SYSLED_OK;
+}
+
+int sysled_sysfs_write_u32(const char *dir, const char *attr, uint32_t value)
+{
+    char buf[32];
+
+    snprintf(buf, sizeof(buf), "%u", (unsigned)value);
+    return sysled_sysfs_write(dir, attr, buf);
 }
 
 int sysled_sysfs_read(const char *dir, const char *attr,

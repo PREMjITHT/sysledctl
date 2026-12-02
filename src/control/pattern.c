@@ -6,7 +6,6 @@
 
 #include "internal.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,32 +62,25 @@ static int trigger_check(const sysled_device_t *dev, const char *target,
 
     target_len = strlen(target);
     p = buf;
-    while (*p != '\0') {
+    {
         const char *start;
         size_t len;
-        int bracketed = 0;
 
-        while (*p != '\0' && sysled_is_space((unsigned char)*p))
-            ++p;
-        if (*p == '\0')
-            break;
+        while (sysled_next_token(&p, &start, &len)) {
+            int bracketed = 0;
 
-        start = p;
-        while (*p != '\0' && !sysled_is_space((unsigned char)*p))
-            ++p;
-        len = (size_t)(p - start);
+            if (len >= 2u && start[0] == '[' && start[len - 1u] == ']') {
+                ++start;
+                len -= 2u;
+                bracketed = 1;
+            }
 
-        if (len >= 2u && start[0] == '[' && start[len - 1u] == ']') {
-            ++start;
-            len -= 2u;
-            bracketed = 1;
-        }
-
-        if (len == target_len && memcmp(start, target, len) == 0) {
-            if (is_active)
-                *is_active = bracketed;
-            free(buf);
-            return SYSLED_OK;
+            if (len == target_len && memcmp(start, target, len) == 0) {
+                if (is_active)
+                    *is_active = bracketed;
+                free(buf);
+                return SYSLED_OK;
+            }
         }
     }
 
@@ -113,41 +105,11 @@ static int resolve_target_brightness(const sysled_device_t *dev, uint32_t *out)
     return rc;
 }
 
-static int format_channels(const uint32_t *vals, size_t count, char **out)
-{
-    size_t cap;
-    size_t pos = 0;
-    char *buf;
-
-    *out = NULL;
-    if (count > (SIZE_MAX - 1u) / 12u)
-        return SYSLED_ERR_NO_MEM;
-
-    cap = count * 12u + 1u;
-    buf = malloc(cap);
-    if (!buf)
-        return SYSLED_ERR_NO_MEM;
-
-    for (size_t i = 0; i < count; ++i) {
-        int n = snprintf(buf + pos, cap - pos, "%s%u",
-                         (i > 0u) ? " " : "", (unsigned)vals[i]);
-        if (n < 0 || (size_t)n >= cap - pos) {
-            free(buf);
-            return SYSLED_ERR_IO;
-        }
-        pos += (size_t)n;
-    }
-
-    *out = buf;
-    return SYSLED_OK;
-}
-
 static int prepare_multicolor_buffers(const sysled_device_t *dev,
                                       char **target_str, char **zero_str)
 {
     uint32_t max_br = sysled_effective_max_brightness(dev);
     uint32_t *vals;
-    int any_nonzero = 0;
     int rc;
 
     *target_str = NULL;
@@ -164,20 +126,13 @@ static int prepare_multicolor_buffers(const sysled_device_t *dev,
         return rc;
     }
 
-    for (size_t i = 0; i < dev->channel_count; ++i) {
-        if (vals[i] > 0u) {
-            any_nonzero = 1;
-            break;
-        }
-    }
-
     /* If all channels are 0 (e.g. after boot), light all channels at max. */
-    if (!any_nonzero) {
+    if (!sysled_channels_any_nonzero(vals, dev->channel_count)) {
         for (size_t i = 0; i < dev->channel_count; ++i)
             vals[i] = max_br;
     }
 
-    rc = format_channels(vals, dev->channel_count, target_str);
+    rc = sysled_format_u32_list(vals, dev->channel_count, target_str);
     free(vals);
     if (rc != SYSLED_OK)
         return rc;
@@ -189,7 +144,7 @@ static int prepare_multicolor_buffers(const sysled_device_t *dev,
             *target_str = NULL;
             return SYSLED_ERR_NO_MEM;
         }
-        rc = format_channels(zeros, dev->channel_count, zero_str);
+        rc = sysled_format_u32_list(zeros, dev->channel_count, zero_str);
         free(zeros);
         if (rc != SYSLED_OK) {
             free(*target_str);
@@ -201,17 +156,20 @@ static int prepare_multicolor_buffers(const sysled_device_t *dev,
     return SYSLED_OK;
 }
 
-static int apply_solid(const sysled_device_t *dev)
+static int apply_solid(const sysled_device_t *dev,
+                       bool has_explicit_br, uint32_t explicit_br)
 {
-    uint32_t target_br = 0;
-    int rc = resolve_target_brightness(dev, &target_br);
+    uint32_t target_br = explicit_br;
+    int rc;
 
-    if (rc != SYSLED_OK)
-        return rc;
+    if (!has_explicit_br) {
+        rc = resolve_target_brightness(dev, &target_br);
+        if (rc != SYSLED_OK)
+            return rc;
+    }
 
     if (dev->capabilities & SYSLED_CAP_MULTICOLOR) {
         char *target_str = NULL;
-        char br_str[32] = {0};
 
         rc = prepare_multicolor_buffers(dev, &target_str, NULL);
         if (rc != SYSLED_OK)
@@ -230,21 +188,19 @@ static int apply_solid(const sysled_device_t *dev)
         if (rc != SYSLED_OK)
             return rc;
 
-        snprintf(br_str, sizeof(br_str), "%u", (unsigned)target_br);
-        return sysled_sysfs_write(dev->path, "brightness", br_str);
+        return sysled_sysfs_write_u32(dev->path, "brightness", target_br);
     }
 
     return sysled_brightness_set(dev, target_br);
 }
 
 static int apply_timer(const sysled_device_t *dev,
-                       uint32_t delay_on_ms, uint32_t delay_off_ms)
+                       uint32_t delay_on_ms, uint32_t delay_off_ms,
+                       bool has_explicit_br, uint32_t explicit_br)
 {
-    char br_str[32] = {0};
-    char on_str[32];
-    char off_str[32];
-    uint32_t target_br = 0;
+    uint32_t target_br = explicit_br;
     int timer_active = 0;
+    bool need_rearm;
     int rc;
 
     if (delay_on_ms == 0u || delay_off_ms == 0u)
@@ -254,15 +210,19 @@ static int apply_timer(const sysled_device_t *dev,
     if (rc != SYSLED_OK)
         return rc;
 
-    if (!timer_active) {
+    /*
+     * Only reconfigure brightness & trigger when activating timer from another
+     * trigger, or when the caller explicitly requested a new brightness level.
+     * Writing brightness while timer is already active stops software blinking
+     * in the Linux LED core, so changing brightness requires resetting trigger
+     * to "none" before writing brightness and re-arming "timer".
+     */
+    need_rearm = !timer_active || has_explicit_br;
+    if (need_rearm && !has_explicit_br) {
         rc = resolve_target_brightness(dev, &target_br);
         if (rc != SYSLED_OK)
             return rc;
-        snprintf(br_str, sizeof(br_str), "%u", (unsigned)target_br);
     }
-
-    snprintf(on_str, sizeof(on_str), "%u", (unsigned)delay_on_ms);
-    snprintf(off_str, sizeof(off_str), "%u", (unsigned)delay_off_ms);
 
     if (dev->capabilities & SYSLED_CAP_MULTICOLOR) {
         char *target_str = NULL;
@@ -280,13 +240,14 @@ static int apply_timer(const sysled_device_t *dev,
             return rc;
         }
 
-        /*
-         * Only write brightness & trigger when activating timer from another
-         * trigger; writing brightness while timer is already active stops
-         * software blinking in the Linux LED core.
-         */
-        if (!timer_active) {
-            rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+        if (need_rearm) {
+            if (timer_active) {
+                rc = sysled_sysfs_write(dev->path, "trigger", "none");
+                if (rc != SYSLED_OK)
+                    goto restore_multi;
+            }
+
+            rc = sysled_sysfs_write_u32(dev->path, "brightness", target_br);
             if (rc != SYSLED_OK)
                 goto restore_multi;
 
@@ -295,11 +256,11 @@ static int apply_timer(const sysled_device_t *dev,
                 goto restore_multi;
         }
 
-        rc = sysled_sysfs_write(dev->path, "delay_on", on_str);
+        rc = sysled_sysfs_write_u32(dev->path, "delay_on", delay_on_ms);
         if (rc != SYSLED_OK)
             goto restore_multi;
 
-        rc = sysled_sysfs_write(dev->path, "delay_off", off_str);
+        rc = sysled_sysfs_write_u32(dev->path, "delay_off", delay_off_ms);
         if (rc != SYSLED_OK)
             goto restore_multi;
 
@@ -313,9 +274,14 @@ restore_multi:
         return rc;
     }
 
-    /* Single-channel LED: set brightness & trigger only if not already on timer. */
-    if (!timer_active) {
-        rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+    if (need_rearm) {
+        if (timer_active) {
+            rc = sysled_sysfs_write(dev->path, "trigger", "none");
+            if (rc != SYSLED_OK)
+                return rc;
+        }
+
+        rc = sysled_sysfs_write_u32(dev->path, "brightness", target_br);
         if (rc != SYSLED_OK)
             return rc;
 
@@ -324,26 +290,28 @@ restore_multi:
             return rc;
     }
 
-    rc = sysled_sysfs_write(dev->path, "delay_on", on_str);
+    rc = sysled_sysfs_write_u32(dev->path, "delay_on", delay_on_ms);
     if (rc != SYSLED_OK)
         return rc;
 
-    return sysled_sysfs_write(dev->path, "delay_off", off_str);
+    return sysled_sysfs_write_u32(dev->path, "delay_off", delay_off_ms);
 }
 
-static int apply_heartbeat(const sysled_device_t *dev)
+static int apply_heartbeat(const sysled_device_t *dev,
+                           bool has_explicit_br, uint32_t explicit_br)
 {
-    char br_str[32] = {0};
-    uint32_t target_br = 0;
+    uint32_t target_br = explicit_br;
     int rc;
 
     rc = trigger_check(dev, "heartbeat", NULL);
     if (rc != SYSLED_OK)
         return rc;
 
-    rc = resolve_target_brightness(dev, &target_br);
-    if (rc != SYSLED_OK)
-        return rc;
+    if (!has_explicit_br) {
+        rc = resolve_target_brightness(dev, &target_br);
+        if (rc != SYSLED_OK)
+            return rc;
+    }
 
     if (dev->capabilities & SYSLED_CAP_MULTICOLOR) {
         char *target_str = NULL;
@@ -358,8 +326,7 @@ static int apply_heartbeat(const sysled_device_t *dev)
             return rc;
     }
 
-    snprintf(br_str, sizeof(br_str), "%u", (unsigned)target_br);
-    rc = sysled_sysfs_write(dev->path, "brightness", br_str);
+    rc = sysled_sysfs_write_u32(dev->path, "brightness", target_br);
     if (rc != SYSLED_OK)
         return rc;
 
@@ -388,7 +355,10 @@ const sysled_named_pattern_t *sysled_named_patterns(size_t *count)
     return k_named_patterns;
 }
 
-int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern)
+int sysled_pattern_set_with_brightness(const sysled_device_t *dev,
+                                       sysled_pattern_t pattern,
+                                       bool has_explicit_br,
+                                       uint32_t explicit_br)
 {
     if (!dev || !dev->path)
         return SYSLED_ERR_INVALID_ARG;
@@ -403,15 +373,21 @@ int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern)
         return sysled_single_set_state(dev, false);
 
     case SYSLED_PATTERN_SOLID:
-        return apply_solid(dev);
+        return apply_solid(dev, has_explicit_br, explicit_br);
 
     case SYSLED_PATTERN_TIMER:
-        return apply_timer(dev, pattern.delay_on_ms, pattern.delay_off_ms);
+        return apply_timer(dev, pattern.delay_on_ms, pattern.delay_off_ms,
+                           has_explicit_br, explicit_br);
 
     case SYSLED_PATTERN_HEARTBEAT:
-        return apply_heartbeat(dev);
+        return apply_heartbeat(dev, has_explicit_br, explicit_br);
 
     default:
         return SYSLED_ERR_INVALID_ARG;
     }
+}
+
+int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern)
+{
+    return sysled_pattern_set_with_brightness(dev, pattern, false, 0u);
 }

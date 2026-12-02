@@ -28,7 +28,8 @@ static void print_usage(FILE *out, const char *prog)
             "  %s <led> -p, pattern <name | on_ms off_ms>          # Set predefined/custom pattern\n"
             "\n"
             "Options can be combined in any order (e.g. -p heartbeat -c red -b 50%%).\n"
-            "  -h, --help  Show this help message\n",
+            "  -h, --help     Show this help message\n"
+            "  -v, --version  Show version information\n",
             prog, prog, prog, prog, prog, prog,
             prog, prog, prog, prog, prog);
 
@@ -172,7 +173,7 @@ static int print_status(const sysled_t *led)
     uint32_t raw = 0;
     bool is_on = false;
 
-    printf("name=%s type=%s", info->name, sysled_type_name(info->type));
+    printf("led=%s type=%s", info->name, sysled_type_name(info->type));
 
     if ((info->capabilities & SYSLED_CAP_BRIGHTNESS) &&
         sysled_get_brightness(led, &raw) == SYSLED_OK) {
@@ -505,6 +506,13 @@ int main(int argc, char **argv)
 
     if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
         print_usage(stdout, prog);
+        return EXIT_SUCCESS;
+    }
+
+    if (strcmp(argv[1], "-v") == 0 || strcmp(argv[1], "--version") == 0) {
+        printf("sysledctl %d.%d.%d (libsysled %s)\n",
+               SYSLED_VERSION_MAJOR, SYSLED_VERSION_MINOR, SYSLED_VERSION_PATCH,
+               sysled_version());
         return EXIT_SUCCESS;
     }
 

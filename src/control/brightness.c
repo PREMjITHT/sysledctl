@@ -5,8 +5,6 @@
 
 #include "internal.h"
 
-#include <stdio.h>
-
 static int validate_brightness_device(const sysled_device_t *dev)
 {
     if (!dev || !dev->path)
@@ -36,7 +34,6 @@ uint32_t sysled_effective_max_brightness(const sysled_device_t *dev)
 
 int sysled_brightness_set(const sysled_device_t *dev, uint32_t value)
 {
-    char val[32];
     uint32_t max_br;
     int rc = validate_brightness_device(dev);
 
@@ -53,8 +50,7 @@ int sysled_brightness_set(const sysled_device_t *dev, uint32_t value)
             return rc;
     }
 
-    snprintf(val, sizeof(val), "%u", (unsigned)value);
-    return sysled_sysfs_write(dev->path, "brightness", val);
+    return sysled_sysfs_write_u32(dev->path, "brightness", value);
 }
 
 int sysled_brightness_get(const sysled_device_t *dev, uint32_t *value)
@@ -85,7 +81,7 @@ int sysled_brightness_set_percent(const sysled_device_t *dev, uint8_t percent)
         return rc;
 
     max_br = sysled_effective_max_brightness(dev);
-    raw = (uint32_t)(((uint64_t)percent * (uint64_t)max_br + 50u) / 100u);
+    raw = sysled_percent_to_raw(percent, max_br);
     return sysled_brightness_set(dev, raw);
 }
 

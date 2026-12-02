@@ -6,7 +6,6 @@
 
 #include "internal.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 
 #define SYSLED_MULTI_BUF_SIZE 4096u
@@ -89,15 +88,11 @@ const sysled_named_color_t *sysled_named_colors(size_t *count)
     return k_named_colors;
 }
 
-static int write_channels_attr(const sysled_device_t *dev,
-                               const uint32_t *values, size_t count,
-                               int *any_nonzero_out)
+static int validate_channel_values(const sysled_device_t *dev,
+                                   const uint32_t *values, size_t count,
+                                   uint32_t *max_br_out)
 {
     uint32_t max_br;
-    int any_nonzero = 0;
-    size_t buf_cap;
-    size_t pos = 0;
-    char *buf;
     int rc = validate_multicolor_device(dev);
 
     if (rc != SYSLED_OK)
@@ -110,59 +105,46 @@ static int write_channels_attr(const sysled_device_t *dev,
     for (size_t i = 0; i < count; ++i) {
         if (values[i] > max_br)
             return SYSLED_ERR_OUT_OF_RANGE;
-        if (values[i] > 0u)
-            any_nonzero = 1;
     }
 
-    if (count > (SIZE_MAX - 1u) / 12u)
-        return SYSLED_ERR_NO_MEM;
-    buf_cap = count * 12u + 1u;
-    buf = malloc(buf_cap);
-    if (!buf)
-        return SYSLED_ERR_NO_MEM;
+    if (max_br_out)
+        *max_br_out = max_br;
+    return SYSLED_OK;
+}
 
-    for (size_t i = 0; i < count; ++i) {
-        int n = snprintf(buf + pos, buf_cap - pos, "%s%u",
-                         (i > 0u) ? " " : "", (unsigned)values[i]);
-        if (n < 0 || (size_t)n >= buf_cap - pos) {
-            free(buf);
-            return SYSLED_ERR_IO;
-        }
-        pos += (size_t)n;
-    }
+static int write_channels_attr(const sysled_device_t *dev,
+                               const uint32_t *values, size_t count)
+{
+    char *buf = NULL;
+    int rc = sysled_format_u32_list(values, count, &buf);
+
+    if (rc != SYSLED_OK)
+        return rc;
 
     rc = sysled_sysfs_write(dev->path, "multi_intensity", buf);
     free(buf);
-    if (rc == SYSLED_OK && any_nonzero_out)
-        *any_nonzero_out = any_nonzero;
     return rc;
 }
 
 int sysled_multicolor_write_channels(const sysled_device_t *dev,
                                      const uint32_t *values, size_t count)
 {
-    return write_channels_attr(dev, values, count, NULL);
+    int rc = validate_channel_values(dev, values, count, NULL);
+
+    if (rc != SYSLED_OK)
+        return rc;
+
+    return write_channels_attr(dev, values, count);
 }
 
 int sysled_multicolor_set_channels(const sysled_device_t *dev,
                                    const uint32_t *values, size_t count)
 {
-    uint32_t max_br;
-    int any_nonzero = 0;
-    char br_str[32];
-    int rc = validate_multicolor_device(dev);
+    uint32_t max_br = 0;
+    int rc = validate_channel_values(dev, values, count, &max_br);
 
     if (rc != SYSLED_OK)
         return rc;
-
-    if (!values || count != dev->channel_count)
-        return SYSLED_ERR_INVALID_ARG;
-
-    max_br = sysled_effective_max_brightness(dev);
-    for (size_t i = 0; i < count; ++i) {
-        if (values[i] > max_br)
-            return SYSLED_ERR_OUT_OF_RANGE;
-    }
 
     if (dev->capabilities & SYSLED_CAP_TRIGGER) {
         rc = sysled_sysfs_write(dev->path, "trigger", "none");
@@ -171,12 +153,13 @@ int sysled_multicolor_set_channels(const sysled_device_t *dev,
     }
 
     /* Write multi_intensity before master brightness to avoid colour flicker. */
-    rc = write_channels_attr(dev, values, count, &any_nonzero);
+    rc = write_channels_attr(dev, values, count);
     if (rc != SYSLED_OK)
         return rc;
 
-    snprintf(br_str, sizeof(br_str), "%u", (unsigned)(any_nonzero ? max_br : 0u));
-    return sysled_sysfs_write(dev->path, "brightness", br_str);
+    return sysled_sysfs_write_u32(dev->path, "brightness",
+                                  sysled_channels_any_nonzero(values, count)
+                                      ? max_br : 0u);
 }
 
 int sysled_multicolor_get_channels(const sysled_device_t *dev,
@@ -204,26 +187,19 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
     }
 
     p = buf;
-    while (*p != '\0') {
+    {
         const char *start;
         size_t len;
-        uint32_t val = 0;
 
-        while (*p != '\0' && sysled_is_space((unsigned char)*p))
-            ++p;
-        if (*p == '\0')
-            break;
+        while (sysled_next_token(&p, &start, &len)) {
+            uint32_t val = 0;
 
-        start = p;
-        while (*p != '\0' && !sysled_is_space((unsigned char)*p))
-            ++p;
-        len = (size_t)(p - start);
-
-        if (parsed >= count || !sysled_parse_u32_slice(start, len, &val)) {
-            free(buf);
-            return SYSLED_ERR_IO;
+            if (parsed >= count || !sysled_parse_u32_slice(start, len, &val)) {
+                free(buf);
+                return SYSLED_ERR_IO;
+            }
+            values[parsed++] = val;
         }
-        values[parsed++] = val;
     }
 
     free(buf);
@@ -333,7 +309,6 @@ int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
 {
     uint32_t max_br;
     uint32_t *vals;
-    int any_nonzero = 0;
     int rc = validate_multicolor_device(dev);
 
     if (rc != SYSLED_OK)
@@ -353,14 +328,7 @@ int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
         return rc;
     }
 
-    for (size_t i = 0; i < dev->channel_count; ++i) {
-        if (vals[i] > 0u) {
-            any_nonzero = 1;
-            break;
-        }
-    }
-
-    if (any_nonzero) {
+    if (sysled_channels_any_nonzero(vals, dev->channel_count)) {
         free(vals);
         return sysled_brightness_set(dev, max_br);
     }
@@ -377,7 +345,7 @@ int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on)
 {
     uint32_t brightness = 0;
     uint32_t *vals;
-    int any_nonzero = 0;
+    int any_nonzero;
     int rc;
 
     if (!is_on)
@@ -406,13 +374,7 @@ int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on)
         return rc;
     }
 
-    for (size_t i = 0; i < dev->channel_count; ++i) {
-        if (vals[i] > 0u) {
-            any_nonzero = 1;
-            break;
-        }
-    }
-
+    any_nonzero = sysled_channels_any_nonzero(vals, dev->channel_count);
     free(vals);
     *is_on = any_nonzero ? true : false;
     return SYSLED_OK;

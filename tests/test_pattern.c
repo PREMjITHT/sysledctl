@@ -378,6 +378,45 @@ static void test_combined_apply(const char *root)
     assert_attr(rgb_dir, "delay_on", "250");
     assert_attr(rgb_dir, "delay_off", "750");
 
+    /* Combined: -p pulse -b 50% while [timer] is already active re-arms at new brightness */
+    write_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_PULSE;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 50;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "brightness", "128");
+    assert_attr(rgb_dir, "trigger", "timer");
+    assert_attr(rgb_dir, "delay_on", "100");
+    assert_attr(rgb_dir, "delay_off", "900");
+    assert_attr(rgb_dir, "multi_intensity", "255 191 0");
+
+    /* Combined: -p pulse -b 0% turns LED off instead of snapping to max */
+    write_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_PULSE;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 0;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "trigger", "none");
+    assert_attr(rgb_dir, "brightness", "0");
+    assert_attr(rgb_dir, "multi_intensity", "255 191 0");
+
+    /* Combined: -p heartbeat -b 10% without -c scales existing multi_intensity */
+    write_attr(rgb_dir, "trigger", "[none] timer heartbeat\n");
+    write_attr(rgb_dir, "multi_intensity", "0 0 255\n");
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.has_pattern = true;
+    cfg.pattern = SYSLED_PAT_HEARTBEAT;
+    cfg.has_brightness_pct = true;
+    cfg.brightness_pct = 10;
+    assert(sysled_apply(led, &cfg) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "0 0 26");
+    assert_attr(rgb_dir, "brightness", "26");
+    assert_attr(rgb_dir, "trigger", "heartbeat");
+
     /* Conflicting / empty configs rejected without mutating sysfs */
     memset(&cfg, 0, sizeof(cfg));
     assert(sysled_apply(led, &cfg) == SYSLED_ERR_INVALID_ARG);
@@ -420,12 +459,23 @@ static void test_combined_apply(const char *root)
     sysled_cleanup(ctx);
 }
 
+static void test_version(void)
+{
+    const char *ver = sysled_version();
+    assert(ver != NULL);
+    assert(strcmp(ver, "0.1.0") == 0);
+    assert(SYSLED_VERSION_MAJOR == 0);
+    assert(SYSLED_VERSION_MINOR == 1);
+    assert(SYSLED_VERSION_PATCH == 0);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/sysled_pattern_XXXXXX";
     char *root = mkdtemp(tmpl);
     assert(root != NULL);
 
+    test_version();
     test_named_patterns();
     test_solo_patterns(root);
     test_rgb_patterns(root);

@@ -31,6 +31,7 @@ libsysled = library(
   'sysled',
   lib_srcs,
   include_directories: [public_inc, private_inc],
+  gnu_symbol_visibility: 'hidden',
   version: meson.project_version(),
   soversion: '0',
   install: true,
@@ -71,7 +72,7 @@ if get_option('build_tests')
     exe = executable(
       t,
       'tests/' + t + '.c',
-      link_with: libsysled,
+      objects: libsysled.extract_all_objects(recursive: false),
       include_directories: [public_inc, private_inc],
     )
     test(t, exe)

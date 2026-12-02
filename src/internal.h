@@ -12,17 +12,22 @@
 #define SYSLED_DEFAULT_ROOT "/sys/class/leds"
 
 /* Shared low-level utilities & sysfs I/O (src/sysfs.c). */
-int   sysled_is_space(unsigned char c);
-int   sysled_strcasecmp(const char *a, const char *b);
-char *sysled_strdup(const char *s);
-char *sysled_path_join(const char *dir, const char *child);
-int   sysled_map_errno(int err);
-int   sysled_parse_u32_slice(const char *tok, size_t len, uint32_t *out);
-int   sysled_parse_u32(const char *text, uint32_t *out);
-int   sysled_sysfs_write(const char *dir, const char *attr, const char *value);
-int   sysled_sysfs_read(const char *dir, const char *attr,
-                        char *buf, size_t buf_size);
-int   sysled_sysfs_read_u32(const char *dir, const char *attr, uint32_t *out);
+int      sysled_is_space(unsigned char c);
+int      sysled_next_token(const char **cursor, const char **tok, size_t *len);
+int      sysled_strcasecmp(const char *a, const char *b);
+char    *sysled_strdup(const char *s);
+char    *sysled_path_join(const char *dir, const char *child);
+int      sysled_map_errno(int err);
+int      sysled_parse_u32_slice(const char *tok, size_t len, uint32_t *out);
+int      sysled_parse_u32(const char *text, uint32_t *out);
+int      sysled_format_u32_list(const uint32_t *vals, size_t count, char **out);
+int      sysled_channels_any_nonzero(const uint32_t *vals, size_t count);
+uint32_t sysled_percent_to_raw(uint8_t percent, uint32_t max_br);
+int      sysled_sysfs_write(const char *dir, const char *attr, const char *value);
+int      sysled_sysfs_write_u32(const char *dir, const char *attr, uint32_t value);
+int      sysled_sysfs_read(const char *dir, const char *attr,
+                           char *buf, size_t buf_size);
+int      sysled_sysfs_read_u32(const char *dir, const char *attr, uint32_t *out);
 
 /* Internal context root override (used by mock-sysfs unit tests). */
 int         sysled_ctx_set_root(sysled_ctx_t *ctx, const char *root);
@@ -57,5 +62,9 @@ int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on);
 
 /* Pattern control (src/control/pattern.c). */
 int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern);
+int sysled_pattern_set_with_brightness(const sysled_device_t *dev,
+                                       sysled_pattern_t pattern,
+                                       bool has_explicit_br,
+                                       uint32_t explicit_br);
 
 #endif /* SYSLED_INTERNAL_H */

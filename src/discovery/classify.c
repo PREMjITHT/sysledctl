@@ -80,24 +80,14 @@ static int parse_multi_index(const char *text, char ***channels_out, size_t *cou
     size_t count = 0;
     size_t cap = 0;
     const char *p = text;
+    const char *start;
+    size_t len;
 
     *channels_out = NULL;
     *count_out = 0;
 
-    while (*p != '\0') {
-        const char *start;
-        size_t len;
+    while (sysled_next_token(&p, &start, &len)) {
         char *copy;
-
-        while (*p != '\0' && sysled_is_space((unsigned char)*p))
-            ++p;
-        if (*p == '\0')
-            break;
-
-        start = p;
-        while (*p != '\0' && !sysled_is_space((unsigned char)*p))
-            ++p;
-        len = (size_t)(p - start);
 
         if (!is_valid_channel_name(start, len)) {
             free_string_array(channels, count);
@@ -139,23 +129,13 @@ static int validate_multi_intensity(const char *text, size_t *count_out)
 {
     size_t count = 0;
     const char *p = text;
+    const char *start;
+    size_t len;
 
     *count_out = 0;
 
-    while (*p != '\0') {
-        const char *start;
-        size_t len;
+    while (sysled_next_token(&p, &start, &len)) {
         uint32_t dummy = 0;
-
-        while (*p != '\0' && sysled_is_space((unsigned char)*p))
-            ++p;
-        if (*p == '\0')
-            break;
-
-        start = p;
-        while (*p != '\0' && !sysled_is_space((unsigned char)*p))
-            ++p;
-        len = (size_t)(p - start);
 
         if (!sysled_parse_u32_slice(start, len, &dummy))
             return SYSLED_ERR_INVALID_ARG;
