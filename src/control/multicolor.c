@@ -276,20 +276,95 @@ int sysled_multicolor_get_rgb(const sysled_device_t *dev, sysled_rgb_t *rgb)
     return SYSLED_OK;
 }
 
-int sysled_multicolor_off(const sysled_device_t *dev)
+int sysled_multicolor_set_state(const sysled_device_t *dev, bool on)
 {
-    uint32_t *zeros;
+    uint32_t max_br;
+    uint32_t *vals;
+    int any_nonzero = 0;
     int rc;
 
     rc = validate_multicolor_device(dev);
     if (rc != SYSLED_OK)
         return rc;
 
-    zeros = calloc(dev->channel_count, sizeof(*zeros));
-    if (!zeros)
+    if (!on) {
+        /* Preserve multi_intensity so a subsequent ON restores the colour. */
+        return sysled_brightness_set(dev, 0u);
+    }
+
+    max_br = sysled_effective_max_brightness(dev);
+    vals = calloc(dev->channel_count, sizeof(*vals));
+    if (!vals)
         return SYSLED_ERR_NO_MEM;
 
-    rc = sysled_multicolor_set_channels(dev, zeros, dev->channel_count);
-    free(zeros);
+    rc = sysled_multicolor_get_channels(dev, vals, dev->channel_count);
+    if (rc != SYSLED_OK) {
+        free(vals);
+        return rc;
+    }
+
+    for (size_t i = 0; i < dev->channel_count; ++i) {
+        if (vals[i] > 0u) {
+            any_nonzero = 1;
+            break;
+        }
+    }
+
+    if (any_nonzero) {
+        free(vals);
+        return sysled_brightness_set(dev, max_br);
+    }
+
+    /* All channels are 0 (e.g. fresh after boot): light all channels at max. */
+    for (size_t i = 0; i < dev->channel_count; ++i)
+        vals[i] = max_br;
+
+    rc = sysled_multicolor_set_channels(dev, vals, dev->channel_count);
+    free(vals);
     return rc;
+}
+
+int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on)
+{
+    uint32_t brightness = 0;
+    uint32_t *vals;
+    int any_nonzero = 0;
+    int rc;
+
+    if (!is_on)
+        return SYSLED_ERR_INVALID_ARG;
+
+    rc = validate_multicolor_device(dev);
+    if (rc != SYSLED_OK)
+        return rc;
+
+    rc = sysled_brightness_get(dev, &brightness);
+    if (rc != SYSLED_OK)
+        return rc;
+
+    if (brightness == 0u) {
+        *is_on = false;
+        return SYSLED_OK;
+    }
+
+    vals = calloc(dev->channel_count, sizeof(*vals));
+    if (!vals)
+        return SYSLED_ERR_NO_MEM;
+
+    rc = sysled_multicolor_get_channels(dev, vals, dev->channel_count);
+    if (rc != SYSLED_OK) {
+        free(vals);
+        return rc;
+    }
+
+    for (size_t i = 0; i < dev->channel_count; ++i) {
+        if (vals[i] > 0u) {
+            any_nonzero = 1;
+            break;
+        }
+    }
+
+    free(vals);
+    *is_on = any_nonzero ? true : false;
+    return SYSLED_OK;
 }

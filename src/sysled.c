@@ -231,6 +231,8 @@ int sysled_set_state(sysled_t *led, bool on)
 {
     if (!led)
         return SYSLED_ERR_INVALID_ARG;
+    if (led->info.capabilities & SYSLED_CAP_MULTICOLOR)
+        return sysled_multicolor_set_state(&led->info, on);
     return sysled_solo_set_state(&led->info, on);
 }
 
@@ -241,17 +243,15 @@ int sysled_on(sysled_t *led)
 
 int sysled_off(sysled_t *led)
 {
-    if (!led)
-        return SYSLED_ERR_INVALID_ARG;
-    if (led->info.capabilities & SYSLED_CAP_MULTICOLOR)
-        return sysled_multicolor_off(&led->info);
-    return sysled_solo_set_state(&led->info, false);
+    return sysled_set_state(led, false);
 }
 
 int sysled_get_state(const sysled_t *led, bool *is_on)
 {
     if (!led || !is_on)
         return SYSLED_ERR_INVALID_ARG;
+    if (led->info.capabilities & SYSLED_CAP_MULTICOLOR)
+        return sysled_multicolor_get_state(&led->info, is_on);
     return sysled_solo_get_state(&led->info, is_on);
 }
 

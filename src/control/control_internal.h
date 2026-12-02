@@ -36,6 +36,7 @@ int sysled_multicolor_get_channels(const sysled_device_t *dev,
                                    uint32_t *values, size_t count);
 int sysled_multicolor_set_rgb(const sysled_device_t *dev, sysled_rgb_t rgb);
 int sysled_multicolor_get_rgb(const sysled_device_t *dev, sysled_rgb_t *rgb);
-int sysled_multicolor_off(const sysled_device_t *dev);
+int sysled_multicolor_set_state(const sysled_device_t *dev, bool on);
+int sysled_multicolor_get_state(const sysled_device_t *dev, bool *is_on);
 
 #endif /* SYSLED_CONTROL_INTERNAL_H */

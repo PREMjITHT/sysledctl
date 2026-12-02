@@ -283,7 +283,21 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
                 exit_code = EXIT_FAILURE;
             }
         } else if (argc == 4 && strcmp(argv[2], "-b") == 0) {
-            exit_code = apply_brightness_arg(led, led_name, argv[3]);
+            uint32_t br_val = 0;
+            int br_is_pct = 0;
+            if (!parse_brightness_spec(argv[3], &br_val, &br_is_pct)) {
+                fprintf(stderr, "sysledctl: invalid brightness '%s'\n", argv[3]);
+                exit_code = EXIT_FAILURE;
+            } else {
+                rc = sysled_on(led);
+                if (rc != SYSLED_OK) {
+                    fprintf(stderr, "sysledctl: failed to turn '%s' on: %s\n",
+                            led_name, sysled_strerror(rc));
+                    exit_code = EXIT_FAILURE;
+                } else {
+                    exit_code = apply_brightness_arg(led, led_name, argv[3]);
+                }
+            }
         } else {
             print_usage(stderr, prog);
             exit_code = EXIT_FAILURE;
@@ -332,10 +346,10 @@ static int cmd_led_action(sysled_ctx_t *ctx, const char *prog,
                 printf(" max_brightness=%u", (unsigned)info->max_brightness);
             }
 
-            if (info->type == SYSLED_TYPE_SINGLE &&
-                sysled_get_state(led, &is_on) == SYSLED_OK) {
+            if (sysled_get_state(led, &is_on) == SYSLED_OK)
                 printf(" state=%s", is_on ? "on" : "off");
-            } else if (info->channel_count > 0 && info->channels) {
+
+            if (info->channel_count > 0 && info->channels) {
                 uint32_t *vals = calloc(info->channel_count, sizeof(*vals));
                 printf(" channels=");
                 if (vals && sysled_get_channels(led, vals, info->channel_count) == SYSLED_OK) {

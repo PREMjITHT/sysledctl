@@ -140,33 +140,37 @@ void sysled_close(sysled_t *led);
 const sysled_device_t *sysled_get_info(const sysled_t *led);
 
 /**
- * sysled_on() - Turn a solo (single-channel) LED ON.
+ * sysled_on() - Turn an LED ON (supports solo and multicolour LEDs).
  *
  * Resets trigger to "none" when a trigger attribute is present, then sets
  * brightness to max_brightness (or 1 if max_brightness is unavailable).
- * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ * For multicolour LEDs, existing multi_intensity values are preserved when
+ * non-zero; if all channels are 0, all channels are set to max_brightness.
+ * Returns SYSLED_ERR_UNSUPPORTED for incomplete/unknown LED devices.
  */
 int sysled_on(sysled_t *led);
 
 /**
  * sysled_off() - Turn an LED OFF (supports solo and multicolour LEDs).
  *
- * Resets trigger to "none" when a trigger attribute is present, zeroes
- * multi_intensity for multicolour LEDs, and sets brightness to 0.
+ * Resets trigger to "none" when a trigger attribute is present and sets
+ * brightness to 0. For multicolour LEDs, existing multi_intensity values are
+ * preserved so a subsequent sysled_on() restores the previous colour.
  * Returns SYSLED_ERR_UNSUPPORTED for incomplete/unknown LED devices.
  */
 int sysled_off(sysled_t *led);
 
 /**
- * sysled_set_state() - Turn a solo (single-channel) LED ON or OFF.
+ * sysled_set_state() - Turn an LED ON or OFF (supports solo and multicolour).
  */
 int sysled_set_state(sysled_t *led, bool on);
 
 /**
- * sysled_get_state() - Read whether a solo (single-channel) LED is currently ON.
+ * sysled_get_state() - Read whether an LED is currently ON.
  *
- * Reads the sysfs brightness attribute and sets @is_on to true if > 0, false if 0.
- * Returns SYSLED_ERR_UNSUPPORTED for non-solo or incomplete LED devices.
+ * For solo LEDs: true if brightness > 0.
+ * For multicolour LEDs: true if brightness > 0 and at least one channel > 0.
+ * Returns SYSLED_ERR_UNSUPPORTED for incomplete/unknown LED devices.
  */
 int sysled_get_state(const sysled_t *led, bool *is_on);
 

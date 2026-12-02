@@ -115,8 +115,19 @@ static void test_standard_and_reordered_rgb(const char *root)
     assert(sysled_init(&ctx) == SYSLED_OK);
     assert(sysled_ctx_set_root(ctx, root) == SYSLED_OK);
 
-    /* Standard RGB set/get + trigger reset + off */
+    /* Standard RGB: ON when all channels are 0 lights all channels at max */
+    bool is_on = false;
     assert(sysled_open(ctx, "rgb:std", &led) == SYSLED_OK);
+    assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+    assert(is_on == false);
+    assert(sysled_on(led) == SYSLED_OK);
+    assert_attr(rgb_dir, "trigger", "none");
+    assert_attr(rgb_dir, "multi_intensity", "255 255 255");
+    assert_attr(rgb_dir, "brightness", "255");
+    assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+    assert(is_on == true);
+
+    /* Standard RGB set/get + off preserves colour + on restores colour */
     assert(sysled_set_rgb(led, (sysled_rgb_t){ 255, 128, 64 }) == SYSLED_OK);
     assert_attr(rgb_dir, "trigger", "none");
     assert_attr(rgb_dir, "multi_intensity", "255 128 64");
@@ -125,10 +136,25 @@ static void test_standard_and_reordered_rgb(const char *root)
     assert(sysled_get_rgb(led, &out) == SYSLED_OK);
     assert(out.r == 255 && out.g == 128 && out.b == 64);
 
-    /* Setting all zeros turns master brightness to 0 */
+    assert(sysled_off(led) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "255 128 64");
+    assert_attr(rgb_dir, "brightness", "0");
+    assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+    assert(is_on == false);
+
+    assert(sysled_on(led) == SYSLED_OK);
+    assert_attr(rgb_dir, "multi_intensity", "255 128 64");
+    assert_attr(rgb_dir, "brightness", "255");
+    assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+    assert(is_on == true);
+
+    /* Setting all zeros turns master brightness to 0; state is false even if brightness > 0 */
     assert(sysled_set_rgb(led, (sysled_rgb_t){ 0, 0, 0 }) == SYSLED_OK);
     assert_attr(rgb_dir, "multi_intensity", "0 0 0");
     assert_attr(rgb_dir, "brightness", "0");
+    assert(sysled_set_brightness(led, 255) == SYSLED_OK);
+    assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+    assert(is_on == false);
 
     /* Out-of-range channel */
     assert(sysled_set_rgb(led, (sysled_rgb_t){ 256, 0, 0 }) == SYSLED_ERR_OUT_OF_RANGE);
@@ -144,8 +170,11 @@ static void test_standard_and_reordered_rgb(const char *root)
     assert(out.r == 10 && out.g == 20 && out.b == 30);
 
     assert(sysled_off(led) == SYSLED_OK);
-    assert_attr(brg_dir, "multi_intensity", "0 0 0");
+    assert_attr(brg_dir, "multi_intensity", "30 10 20");
     assert_attr(brg_dir, "brightness", "0");
+    assert(sysled_on(led) == SYSLED_OK);
+    assert_attr(brg_dir, "multi_intensity", "30 10 20");
+    assert_attr(brg_dir, "brightness", "255");
     sysled_close(led);
 
     sysled_cleanup(ctx);
@@ -199,14 +228,22 @@ static void test_4ch_rgbw_and_non_rgb(const char *root)
     assert(sysled_set_channels(led, rgbw_in, 3) == SYSLED_ERR_INVALID_ARG);
     assert(sysled_get_channels(led, vals, 3) == SYSLED_ERR_INVALID_ARG);
 
-    /* Off zeroes all 4 channels */
+    /* Off preserves channel intensities and turns master brightness to 0 */
     assert(sysled_off(led) == SYSLED_OK);
-    assert_attr(rgbw_dir, "multi_intensity", "0 0 0 0");
+    assert_attr(rgbw_dir, "multi_intensity", "100 150 200 0");
     assert_attr(rgbw_dir, "brightness", "0");
+    assert(sysled_on(led) == SYSLED_OK);
+    assert_attr(rgbw_dir, "multi_intensity", "100 150 200 0");
+    assert_attr(rgbw_dir, "brightness", "255");
     sysled_close(led);
 
     /* Non-RGB 4-channel: channels work, RGB returns UNSUPPORTED */
     assert(sysled_open(ctx, "multi:warm", &led) == SYSLED_OK);
+    /* ON from all-zero lights all 4 channels to max_brightness (100) */
+    assert(sysled_on(led) == SYSLED_OK);
+    assert_attr(warm_dir, "multi_intensity", "100 100 100 100");
+    assert_attr(warm_dir, "brightness", "100");
+
     const uint32_t warm_in[4] = { 10, 50, 75, 100 };
     assert(sysled_set_channels(led, warm_in, 4) == SYSLED_OK);
     assert_attr(warm_dir, "multi_intensity", "10 50 75 100");
@@ -220,7 +257,7 @@ static void test_4ch_rgbw_and_non_rgb(const char *root)
     assert(sysled_get_rgb(led, &rgb) == SYSLED_ERR_UNSUPPORTED);
 
     assert(sysled_off(led) == SYSLED_OK);
-    assert_attr(warm_dir, "multi_intensity", "0 0 0 0");
+    assert_attr(warm_dir, "multi_intensity", "10 50 75 100");
     assert_attr(warm_dir, "brightness", "0");
     sysled_close(led);
 

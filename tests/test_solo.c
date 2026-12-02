@@ -210,14 +210,16 @@ static void test_unsupported_led_types(const char *root)
     assert(sysled_init(&ctx) == SYSLED_OK);
     assert(sysled_ctx_set_root(ctx, root) == SYSLED_OK);
 
-    const char *non_solo[] = { "rgb:main", "multi:rgbw" };
-    for (size_t i = 0; i < sizeof(non_solo) / sizeof(non_solo[0]); ++i) {
-        assert(sysled_open(ctx, non_solo[i], &led) == SYSLED_OK);
-        assert(sysled_on(led) == SYSLED_ERR_UNSUPPORTED);
-        assert(sysled_set_state(led, true) == SYSLED_ERR_UNSUPPORTED);
-        assert(sysled_get_state(led, &is_on) == SYSLED_ERR_UNSUPPORTED);
-        /* sysled_off() supports multicolour LEDs */
+    const char *multi_leds[] = { "rgb:main", "multi:rgbw" };
+    for (size_t i = 0; i < sizeof(multi_leds) / sizeof(multi_leds[0]); ++i) {
+        assert(sysled_open(ctx, multi_leds[i], &led) == SYSLED_OK);
+        /* Multicolour LEDs support on/off/get_state uniformly */
+        assert(sysled_on(led) == SYSLED_OK);
+        assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+        assert(is_on == true);
         assert(sysled_off(led) == SYSLED_OK);
+        assert(sysled_get_state(led, &is_on) == SYSLED_OK);
+        assert(is_on == false);
         sysled_close(led);
     }
 
