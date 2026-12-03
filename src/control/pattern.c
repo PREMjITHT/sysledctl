@@ -200,7 +200,6 @@ static int apply_timer(const sysled_device_t *dev,
 {
     uint32_t target_br = explicit_br;
     int timer_active = 0;
-    bool need_rearm;
     int rc;
 
     if (delay_on_ms == 0u || delay_off_ms == 0u)
@@ -211,14 +210,15 @@ static int apply_timer(const sysled_device_t *dev,
         return rc;
 
     /*
-     * Only reconfigure brightness & trigger when activating timer from another
-     * trigger, or when the caller explicitly requested a new brightness level.
-     * Writing brightness while timer is already active stops software blinking
-     * in the Linux LED core, so changing brightness requires resetting trigger
-     * to "none" before writing brightness and re-arming "timer".
+     * When activating "timer" from another trigger, resolve target brightness
+     * and write brightness + trigger="timer". When "timer" is already active,
+     * avoid bouncing trigger="none" -> "timer": on sleeping LED drivers and
+     * PREEMPT_RT kernels, timer_trig_deactivate() schedules an async
+     * LED_BLINK_DISABLE work item that can wipe delay_on/delay_off to 0 after
+     * we write them. Writing a non-zero brightness directly while [timer] is
+     * active updates blink_brightness synchronously in the Linux LED core.
      */
-    need_rearm = !timer_active || has_explicit_br;
-    if (need_rearm && !has_explicit_br) {
+    if (!timer_active && !has_explicit_br) {
         rc = resolve_target_brightness(dev, &target_br);
         if (rc != SYSLED_OK)
             return rc;
@@ -240,18 +240,16 @@ static int apply_timer(const sysled_device_t *dev,
             return rc;
         }
 
-        if (need_rearm) {
-            if (timer_active) {
-                rc = sysled_sysfs_write(dev->path, "trigger", "none");
-                if (rc != SYSLED_OK)
-                    goto restore_multi;
-            }
-
+        if (!timer_active) {
             rc = sysled_sysfs_write_u32(dev->path, "brightness", target_br);
             if (rc != SYSLED_OK)
                 goto restore_multi;
 
             rc = sysled_sysfs_write(dev->path, "trigger", "timer");
+            if (rc != SYSLED_OK)
+                goto restore_multi;
+        } else if (has_explicit_br && explicit_br > 0u) {
+            rc = sysled_sysfs_write_u32(dev->path, "brightness", explicit_br);
             if (rc != SYSLED_OK)
                 goto restore_multi;
         }
@@ -274,18 +272,16 @@ restore_multi:
         return rc;
     }
 
-    if (need_rearm) {
-        if (timer_active) {
-            rc = sysled_sysfs_write(dev->path, "trigger", "none");
-            if (rc != SYSLED_OK)
-                return rc;
-        }
-
+    if (!timer_active) {
         rc = sysled_sysfs_write_u32(dev->path, "brightness", target_br);
         if (rc != SYSLED_OK)
             return rc;
 
         rc = sysled_sysfs_write(dev->path, "trigger", "timer");
+        if (rc != SYSLED_OK)
+            return rc;
+    } else if (has_explicit_br && explicit_br > 0u) {
+        rc = sysled_sysfs_write_u32(dev->path, "brightness", explicit_br);
         if (rc != SYSLED_OK)
             return rc;
     }

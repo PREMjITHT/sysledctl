@@ -378,7 +378,7 @@ static void test_combined_apply(const char *root)
     assert_attr(rgb_dir, "delay_on", "250");
     assert_attr(rgb_dir, "delay_off", "750");
 
-    /* Combined: -p pulse -b 50% while [timer] is already active re-arms at new brightness */
+    /* Combined: -p pulse -b 50% while [timer] is already active updates brightness without bouncing trigger */
     write_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
     memset(&cfg, 0, sizeof(cfg));
     cfg.has_pattern = true;
@@ -387,7 +387,7 @@ static void test_combined_apply(const char *root)
     cfg.brightness_pct = 50;
     assert(sysled_apply(led, &cfg) == SYSLED_OK);
     assert_attr(rgb_dir, "brightness", "128");
-    assert_attr(rgb_dir, "trigger", "timer");
+    assert_attr(rgb_dir, "trigger", "none [timer] heartbeat\n");
     assert_attr(rgb_dir, "delay_on", "100");
     assert_attr(rgb_dir, "delay_off", "900");
     assert_attr(rgb_dir, "multi_intensity", "255 191 0");

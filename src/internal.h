@@ -158,7 +158,8 @@ int sysled_pattern_set(const sysled_device_t *dev, sysled_pattern_t pattern);
  * @brief Apply @p pattern with an optional explicit brightness override.
  *
  * When @p has_explicit_br is true, uses @p explicit_br instead of reading
- * current brightness, and re-arms an already-active timer trigger if needed.
+ * current brightness, updating an already-active timer directly without
+ * bouncing the trigger.
  */
 int sysled_pattern_set_with_brightness(const sysled_device_t *dev,
                                        sysled_pattern_t pattern,
